@@ -61,6 +61,14 @@ parse_inputs(const char *inputs_str)
     return inputs;
 }
 
+class UnsupportedCurveError : public std::invalid_argument
+{
+public:
+    explicit UnsupportedCurveError(const std::string &curve)
+        : std::invalid_argument("verification key curve '" + curve
+                                + "' is not supported by the verifier (only bn128 is)") {}
+};
+
 static Groth16::VerificationKey<AltBn128::Engine>
 parse_key(const char *key_str)
 {
@@ -73,8 +81,13 @@ parse_key(const char *key_str)
         auto curve    = key_json["curve"].template get<std::string>();
         auto nPublic  = key_json["nPublic"].template get<int64_t>();
 
-        if (protocol != "groth16" || curve != "bn128") {
+        if (protocol != "groth16") {
             throw std::invalid_argument("invalid verification key data");
+        }
+
+        // The prover handles BLS12-381, but there is no BLS12-381 pairing yet.
+        if (curve != "bn128") {
+            throw UnsupportedCurveError(curve);
         }
 
         key.fromJson(key_json);
@@ -82,6 +95,9 @@ parse_key(const char *key_str)
         if (key.IC.empty()) {
             throw std::invalid_argument("invalid verification key data");
         }
+
+    } catch (const UnsupportedCurveError &) {
+        throw;
 
     } catch(...) {
         throw std::invalid_argument("invalid verification key data");
@@ -99,9 +115,11 @@ groth16_verify(const char    *proof,
 {
     try {
 
+        // The key goes first: it names the curve, and the proof and inputs
+        // can only be parsed meaningfully on a supported one.
+        auto key_value = parse_key(verification_key);
         auto proof_value = parse_proof(proof);
         auto inputs_value = parse_inputs(inputs);
-        auto key_value = parse_key(verification_key);
 
         Groth16::Verifier<AltBn128::Engine> verifier;
 
