@@ -31,6 +31,16 @@ if(USE_ASM AND ARCH MATCHES "x86_64")
         COMMAND nasm ${NASM_FLAGS} fr.asm -o fr_asm.o
         DEPENDS ${CMAKE_SOURCE_DIR}/build/fr.asm
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/build)
+
+    add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/build/bls12381fq_asm.o
+        COMMAND nasm ${NASM_FLAGS} bls12381fq.asm -o bls12381fq_asm.o
+        DEPENDS ${CMAKE_SOURCE_DIR}/build/bls12381fq.asm
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/build)
+
+    add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/build/bls12381fr_asm.o
+        COMMAND nasm ${NASM_FLAGS} bls12381fr.asm -o bls12381fr_asm.o
+        DEPENDS ${CMAKE_SOURCE_DIR}/build/bls12381fr.asm
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/build)
 endif()
 
 set(FR_SOURCES
@@ -73,6 +83,32 @@ set_target_properties(fq PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 link_libraries(fq)
 
+# BLS12-381 base and scalar fields, generated with
+# buildzqfield.js -n Bls12381Fq / -n Bls12381Fr.
+foreach(BLS_FIELD bls12381fq bls12381fr)
+    set(BLS_FIELD_SOURCES
+        ../build/${BLS_FIELD}.hpp
+        ../build/${BLS_FIELD}.cpp
+        )
+
+    if(USE_ASM)
+        if(ARCH MATCHES "arm64")
+            list(APPEND BLS_FIELD_SOURCES ../build/${BLS_FIELD}_raw_arm64.s ../build/${BLS_FIELD}_generic.cpp)
+        elseif(ARCH MATCHES "x86_64")
+            list(APPEND BLS_FIELD_SOURCES ../build/${BLS_FIELD}_asm.o)
+        endif()
+    else()
+        list(APPEND BLS_FIELD_SOURCES ../build/${BLS_FIELD}_raw_generic.cpp ../build/${BLS_FIELD}_generic.cpp)
+    endif()
+
+    add_library(${BLS_FIELD} STATIC ${BLS_FIELD_SOURCES})
+    set_target_properties(${BLS_FIELD} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    link_libraries(${BLS_FIELD})
+
+    list(APPEND BLS12_381_FIELD_SOURCES ${BLS_FIELD_SOURCES})
+endforeach()
+
 
 if(OpenMP_CXX_FOUND)
     add_definitions(-DUSE_OPENMP)
@@ -98,6 +134,7 @@ set(LIB_SOURCES
     ../depends/ffiasm/c/naf.cpp
     ../depends/ffiasm/c/splitparstr.cpp
     ../depends/ffiasm/c/alt_bn128.cpp
+    ../depends/ffiasm/c/bls12_381.cpp
     )
 
 if(USE_LOGGER)
@@ -114,7 +151,7 @@ include_directories(
 add_library(rapidsnarkStatic STATIC ${LIB_SOURCES})
 set_target_properties(rapidsnarkStatic PROPERTIES OUTPUT_NAME rapidsnark)
 
-add_library(rapidsnarkStaticFrFq STATIC ${LIB_SOURCES} ${FQ_SOURCES} ${FR_SOURCES})
+add_library(rapidsnarkStaticFrFq STATIC ${LIB_SOURCES} ${FQ_SOURCES} ${FR_SOURCES} ${BLS12_381_FIELD_SOURCES})
 set_target_properties(rapidsnarkStaticFrFq PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set_target_properties(rapidsnarkStaticFrFq PROPERTIES OUTPUT_NAME rapidsnark-fr-fq)
 
