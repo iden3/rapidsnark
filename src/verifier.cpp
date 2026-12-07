@@ -1,9 +1,32 @@
 #include <string>
+#include <cstring>
 #include <stdexcept>
-#include <alt_bn128.hpp>
-#include <nlohmann/json.hpp>
 
 #include "verifier.h"
+
+#ifdef RAPIDSNARK_NO_BN254
+
+// The verifier only has a BN254 pairing, so a build without BN254 cannot
+// verify anything. The function stays so the library keeps its API.
+int
+groth16_verify(const char    * /* proof */,
+               const char    * /* inputs */,
+               const char    * /* verification_key */,
+               char          *error_msg,
+               unsigned long  error_msg_maxsize)
+{
+    if (error_msg) {
+        strncpy(error_msg,
+                "the verifier needs BN254, but rapidsnark was built with USE_BN254=OFF",
+                error_msg_maxsize);
+    }
+    return VERIFIER_ERROR;
+}
+
+#else
+
+#include <alt_bn128.hpp>
+#include <nlohmann/json.hpp>
 #include "groth16.hpp"
 
 using json = nlohmann::json;
@@ -151,3 +174,5 @@ groth16_verify(const char    *proof,
 
     return VERIFIER_INVALID_PROOF;
 }
+
+#endif // RAPIDSNARK_NO_BN254

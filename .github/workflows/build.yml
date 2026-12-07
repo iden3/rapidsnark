@@ -101,6 +101,19 @@ jobs:
           ./tools/test_bls12381.sh package/bin/prover "npx -y snarkjs@0.7.6"
           ./tools/test_bls12381.sh package_noasm/bin/prover "npx -y snarkjs@0.7.6"
 
+      # Mobile builds may leave a curve out with USE_BN254=OFF or USE_BLS12_381=OFF.
+      - name: Test single-curve builds
+        run: |
+          set -e
+          for curve in BN254 BLS12_381; do
+            cmake -S . -B build_prover_no_$curve -DCMAKE_BUILD_TYPE=Release -DUSE_$curve=OFF
+            cmake --build build_prover_no_$curve --parallel
+            ctest --test-dir build_prover_no_$curve --output-on-failure --no-tests=error
+          done
+          ./tools/test_bls12381.sh build_prover_no_BN254/src/prover "npx -y snarkjs@0.7.6"
+          build_prover_no_BLS12_381/src/prover testdata/circuit_final.zkey testdata/witness.wtns proof_bn254_only.json public_bn254_only.json
+          build_prover_no_BLS12_381/src/verifier testdata/verification_key.json public_bn254_only.json proof_bn254_only.json
+
       - name: Upload Linux x86_64 dev artifacts
         if: github.event_name != 'release'
         uses: actions/upload-artifact@v4
@@ -248,6 +261,19 @@ jobs:
 
       - name: Test BLS12-381 proving
         run: ./tools/test_bls12381.sh package_arm64/bin/prover "npx -y snarkjs@0.7.6"
+
+      # Mobile builds may leave a curve out with USE_BN254=OFF or USE_BLS12_381=OFF.
+      - name: Test single-curve builds
+        run: |
+          set -e
+          for curve in BN254 BLS12_381; do
+            cmake -S . -B build_prover_no_$curve -DTARGET_PLATFORM=aarch64 -DCMAKE_BUILD_TYPE=Release -DUSE_$curve=OFF
+            cmake --build build_prover_no_$curve --parallel
+            ctest --test-dir build_prover_no_$curve --output-on-failure --no-tests=error
+          done
+          ./tools/test_bls12381.sh build_prover_no_BN254/src/prover "npx -y snarkjs@0.7.6"
+          build_prover_no_BLS12_381/src/prover testdata/circuit_final.zkey testdata/witness.wtns proof_bn254_only.json public_bn254_only.json
+          build_prover_no_BLS12_381/src/verifier testdata/verification_key.json public_bn254_only.json proof_bn254_only.json
 
       - name: Upload Linux arm64 dev artifacts
         if: github.event_name != 'release'

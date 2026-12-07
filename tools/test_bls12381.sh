@@ -106,8 +106,17 @@ BLS12381_R=524358751751261904794477405081859658376905525005276378226036586999385
 
 # Same length as the zkey's circuit, but the witness claims the other curve's field.
 node "$ROOT/tools/wtns_patch.js" "$ROOT/testdata/witness.wtns" "$WORK/bn254_as_bls.wtns" --prime "$BLS12381_R"
-rejects "$ROOT/testdata/circuit_final.zkey" "$WORK/bn254_as_bls.wtns" "different wtns curve" \
-    "BN254 zkey rejects a BLS12-381 witness"
+# A prover built with USE_BN254=OFF refuses the BN254 zkey before it reads the
+# witness (ctest's bn254_excluded_prover checks that), so there is nothing to
+# test here.
+"$PROVER" "$ROOT/testdata/circuit_final.zkey" "$WORK/bn254_as_bls.wtns" \
+    "$WORK/x_proof.json" "$WORK/x_public.json" > "$WORK/bn254_probe.log" 2>&1
+if grep -q "USE_BN254=OFF" "$WORK/bn254_probe.log"; then
+    echo "skip - BN254 zkey rejects a BLS12-381 witness: prover built with USE_BN254=OFF"
+else
+    rejects "$ROOT/testdata/circuit_final.zkey" "$WORK/bn254_as_bls.wtns" "different wtns curve" \
+        "BN254 zkey rejects a BLS12-381 witness"
+fi
 
 node "$ROOT/tools/wtns_patch.js" "$CIRCUITS/snarkjs_multiplier/witness.wtns" "$WORK/bls_as_bn254.wtns" --prime "$BN254_R"
 rejects "$CIRCUITS/snarkjs_multiplier/circuit_final.zkey" "$WORK/bls_as_bn254.wtns" "different wtns curve" \

@@ -3,8 +3,12 @@
 #include <cstring>
 #include <cstdarg>
 #include <stdexcept>
+#ifndef RAPIDSNARK_NO_BN254
 #include <alt_bn128.hpp>
+#endif
+#ifndef RAPIDSNARK_NO_BLS12_381
 #include <bls12_381.hpp>
+#endif
 #include <nlohmann/json.hpp>
 #include "prover.h"
 #include "groth16.hpp"
@@ -79,7 +83,9 @@ struct CurvePrimes {
     const char *r;
 };
 
-static const CurvePrimes SupportedCurves[] = {
+// Every curve rapidsnark knows, including any left out of this build, so a
+// zkey for one of those is reported as such rather than as unknown.
+static const CurvePrimes KnownCurves[] = {
     { CurveId::Bn254,
       "21888242871839275222246405745257275088696311157297823662689037894645226208583",
       "21888242871839275222246405745257275088548364400416034343698204186575808495617" },
@@ -104,7 +110,7 @@ PrimeEquals(mpz_srcptr prime, const char *decimal)
 static CurveId
 CurveOfZkey(const ZKeyUtils::Header &header)
 {
-    for (const auto &curve : SupportedCurves) {
+    for (const auto &curve : KnownCurves) {
         if (PrimeEquals(header.qPrime, curve.q) && PrimeEquals(header.rPrime, curve.r)) {
             return curve.id;
         }
@@ -211,9 +217,17 @@ Groth16Prover::create(const void *zkey_buffer, unsigned long long zkey_size)
 
     switch (CurveOfZkey(*header)) {
     case CurveId::Bn254:
+#ifndef RAPIDSNARK_NO_BN254
         return new Groth16ProverForCurve<AltBn128::Engine>(std::move(zkey), std::move(header));
+#else
+        throw std::invalid_argument("zkey curve BN254 is not supported: rapidsnark was built with USE_BN254=OFF");
+#endif
     case CurveId::Bls12381:
+#ifndef RAPIDSNARK_NO_BLS12_381
         return new Groth16ProverForCurve<Bls12381::Engine>(std::move(zkey), std::move(header));
+#else
+        throw std::invalid_argument("zkey curve BLS12-381 is not supported: rapidsnark was built with USE_BLS12_381=OFF");
+#endif
     }
 
     throw std::invalid_argument("zkey curve not supported");
