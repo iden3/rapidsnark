@@ -93,7 +93,14 @@ foreach(BLS_FIELD bls12381fq bls12381fr)
 
     if(USE_ASM)
         if(ARCH MATCHES "arm64")
-            list(APPEND BLS_FIELD_SOURCES ../build/${BLS_FIELD}_raw_arm64.s ../build/${BLS_FIELD}_generic.cpp)
+            # The arm64 asm has no rawMSquare/rawToMontgomery; the raw generic
+            # C++ provides them (with C++ linkage, so its other functions do not
+            # clash with the asm). ffiasm's own arm64 tests link the same set.
+            # BN254's fq/fr_generic.cpp carry these two as a hand edit instead.
+            list(APPEND BLS_FIELD_SOURCES
+                ../build/${BLS_FIELD}_raw_arm64.s
+                ../build/${BLS_FIELD}_generic.cpp
+                ../build/${BLS_FIELD}_raw_generic.cpp)
         elseif(ARCH MATCHES "x86_64")
             list(APPEND BLS_FIELD_SOURCES ../build/${BLS_FIELD}_asm.o)
         endif()
