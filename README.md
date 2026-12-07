@@ -6,6 +6,8 @@
 
 Rapidsnark is a fast zkSnark proof generator written in C++ and Intel/ARM assembly. It generates proofs for circuits created with [circom](https://github.com/iden3/circom) and [snarkjs](https://github.com/iden3/snarkjs).
 
+Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey. The `verifier` binary and `groth16_verify` handle BN254 only; verify BLS12-381 proofs with snarkjs for now.
+
 ## Dependencies
 
 Install gcc, cmake, libsodium, and gmp (development libraries).

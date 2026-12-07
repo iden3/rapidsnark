@@ -91,6 +91,16 @@ jobs:
           set -e
           [ $exit_code -ne 0 ]
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # rapidsnark has no BLS12-381 verifier yet, so snarkjs checks the proofs.
+      - name: Test BLS12-381 proving
+        run: |
+          ./tools/test_bls12381.sh package/bin/prover "npx -y snarkjs@0.7.6"
+          ./tools/test_bls12381.sh package_noasm/bin/prover "npx -y snarkjs@0.7.6"
+
       - name: Upload Linux x86_64 dev artifacts
         if: github.event_name != 'release'
         uses: actions/upload-artifact@v4
@@ -232,6 +242,13 @@ jobs:
           set -e
           [ $exit_code -ne 0 ]
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test BLS12-381 proving
+        run: ./tools/test_bls12381.sh package_arm64/bin/prover "npx -y snarkjs@0.7.6"
+
       - name: Upload Linux arm64 dev artifacts
         if: github.event_name != 'release'
         uses: actions/upload-artifact@v4
@@ -290,6 +307,13 @@ jobs:
           exit_code=$?
           set -e
           [ $exit_code -ne 0 ]
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test BLS12-381 proving
+        run: ./tools/test_bls12381.sh package_macos_arm64/bin/prover "npx -y snarkjs@0.7.6"
 
       - name: upload macOS arm64 dev artifacts
         if: github.event_name != 'release'
@@ -389,6 +413,13 @@ jobs:
           exit_code=$?
           set -e
           [ $exit_code -ne 0 ]
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test BLS12-381 proving
+        run: ./tools/test_bls12381.sh package_macos_x86_64/bin/prover "npx -y snarkjs@0.7.6"
 
       - name: upload macOS x86_64 dev artifacts
         if: github.event_name != 'release'
