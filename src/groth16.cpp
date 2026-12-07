@@ -360,6 +360,12 @@ template <typename Engine>
 Verifier<Engine>::Verifier()
     : E(Engine::engine)
 {
+    initPairing(Family());
+}
+
+template <typename Engine>
+void Verifier<Engine>::initPairing(BnPairing)
+{
     E.f2.fromString(xiToPMinus1Over3,
                     "21575463638280843010398324269430826099269044274347216827212613867836435027261,"
                     "10307601595873709700152284273816112264069230130616436755625194854815875713954");
@@ -418,8 +424,8 @@ bool Verifier<Engine>::verify(Proof<Engine> &proof, InputsVector &inputs,
     typename Engine::G2Point pDelta;
     E.g2.copy(pDelta, key.Delta);
 
-    G1PointArray g1 = {pA, negAlpha, negvkX, negC};
-    G2PointArray g2 = {pB, pBeta, pGamma, pDelta};
+    std::vector<typename Engine::G1Point> g1 = {pA, negAlpha, negvkX, negC};
+    std::vector<typename Engine::G2Point> g2 = {pB, pBeta, pGamma, pDelta};
 
     return pairingCheck(g1, g2);
 }
@@ -548,12 +554,14 @@ void Verifier<Engine>::lineFunctionDouble(
     E.f2.mulScalar(c, c, q.y);
 }
 
+// BN254: ret * line, with the line c + (b + a v) w of the D-type twist.
 template <typename Engine>
 void Verifier<Engine>::mulLine(
     typename Engine::F12Element& ret,
     typename Engine::F2Element& a,
     typename Engine::F2Element& b,
-    typename Engine::F2Element& c)
+    typename Engine::F2Element& c,
+    BnPairing)
 {
     typename Engine::F6Element a2, t3, t2;
     typename Engine::F2Element t;
@@ -582,7 +590,7 @@ void Verifier<Engine>::mulLine(
 
 template <typename Engine>
 typename Engine::F12Element
-Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& p)
+Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& p, BnPairing)
 {
 
     const int  sixuPlus2NAF[] =  {0, 0, 0, 1, 0, 1, 0, -1, 0, 0, 1, -1, 0, 0, 1, 0,
@@ -614,7 +622,7 @@ Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& 
             E.f12.square(ret, ret);
         }
 
-        mulLine(ret, a, b, c);
+        mulLine(ret, a, b, c, BnPairing());
         E.g2.copy(r, newR);
 
         switch (sixuPlus2NAF[i-1]) {
@@ -629,7 +637,7 @@ Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& 
             continue;
         }
 
-        mulLine(ret, a, b, c);
+        mulLine(ret, a, b, c, BnPairing());
         E.g2.copy(r, newR);
     }
 
@@ -655,7 +663,7 @@ Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& 
     E.g2.copy(q1Affine, q1);
 
     lineFunctionAdd(r, q1Affine, bAffine, r2, a, b, c, newR);
-    mulLine(ret, a, b, c);
+    mulLine(ret, a, b, c, BnPairing());
     E.g2.copy(r, newR);
 
     typename Engine::G2PointAffine minusQ2Affine;
@@ -663,7 +671,7 @@ Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& 
 
     E.f2.square(r2, minusQ2.y);
     lineFunctionAdd(r, minusQ2Affine, bAffine, r2, a, b, c, newR);
-    mulLine(ret, a, b, c);
+    mulLine(ret, a, b, c, BnPairing());
     E.g2.copy(r, newR);
 
     return ret;
@@ -671,7 +679,7 @@ Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& 
 
 template <typename Engine>
 typename Engine::F12Element
-Verifier<Engine>::finalExponentiation(typename Engine::F12Element& in)
+Verifier<Engine>::finalExponentiation(typename Engine::F12Element& in, BnPairing)
 {
     typename Engine::F12Element t1, inv, t2, fp, fp2, fp3, fu, fu2, fu3, y3, fu2p, fu3p;
     typename Engine::F12Element y2, y0, y1, y4, y5, y6, t0;
@@ -731,23 +739,169 @@ Verifier<Engine>::finalExponentiation(typename Engine::F12Element& in)
 }
 
 template <typename Engine>
-bool Verifier<Engine>::pairingCheck(G1PointArray& a, G2PointArray& b)
+bool Verifier<Engine>::pairingCheck(
+    std::vector<typename Engine::G1Point>& a,
+    std::vector<typename Engine::G2Point>& b)
 {
+    if (a.size() != b.size()) {
+        throw std::invalid_argument("pairing check needs as many G1 points as G2 points");
+    }
+
     typename Engine::F12Element acc = E.f12.one();
 
-    for (int i = 0; i < a.size(); i++) {
+    for (size_t i = 0; i < a.size(); i++) {
 
         if (E.g1.isZero(a[i]) || E.g2.isZero(b[i])) {
             continue;
         }
 
-        auto millerRes = miller(b[i], a[i]);
+        auto millerRes = miller(b[i], a[i], Family());
         E.f12.mul(acc, acc, millerRes);
     }
 
-    auto ret = finalExponentiation(acc);
+    auto ret = finalExponentiation(acc, Family());
 
     return E.f12.isOne(ret);
+}
+
+// BLS12-381. The tower, line functions, loop and final exponentiation follow
+// zkcrypto/bls12_381 (src/pairings.rs): Fq12 = Fq6[w]/(w^2 - v),
+// Fq6 = Fq2[v]/(v^3 - xi), xi = 1 + u, and G2 on the M-type twist
+// y^2 = x^3 + 4 xi. lineFunctionDouble/lineFunctionAdd compute zkcrypto's
+// doubling_step/addition_step coefficients, already multiplied by P's x and y.
+
+// |x| for the BLS parameter x = -0xd201000000010000, as little-endian bytes.
+static const uint8_t Bls12AbsX[8] = {0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0xd2};
+static const int Bls12AbsXTopBit = 63;
+
+// ret * line, with the line a + b v + c v w of the M-type twist (zkcrypto's
+// mul_by_014). In ffiasm's layout an Fq12 element is x w + y and an Fq6
+// element is x v^2 + y v + z, so the line is
+//     l0 + l1 w,  l0 = (0, b, a),  l1 = (0, c, 0) = c v
+// and ret * line = (y l0 + v x l1) + (x l0 + y l1) w.
+template <typename Engine>
+void Verifier<Engine>::mulLine(
+    typename Engine::F12Element& ret,
+    typename Engine::F2Element& a,
+    typename Engine::F2Element& b,
+    typename Engine::F2Element& c,
+    Bls12Pairing)
+{
+    typename Engine::F6Element l0, l0PlusL1, yl0, xl1, t;
+
+    E.f2.copy(l0.x, E.f2.zero());
+    E.f2.copy(l0.y, b);
+    E.f2.copy(l0.z, a);
+
+    E.f2.copy(l0PlusL1.x, E.f2.zero());
+    E.f2.add(l0PlusL1.y, b, c);
+    E.f2.copy(l0PlusL1.z, a);
+
+    E.f6.mul(yl0, ret.y, l0);
+    E.f6.mulScalar(xl1, ret.x, c);
+    E.f6.mulTau(xl1, xl1);              // x * c v
+
+    // x l0 + y l1 = (x + y)(l0 + l1) - y l0 - x l1
+    E.f6.add(t, ret.x, ret.y);
+    E.f6.mul(t, t, l0PlusL1);
+    E.f6.sub(t, t, yl0);
+    E.f6.sub(ret.x, t, xl1);
+
+    E.f6.mulTau(xl1, xl1);
+    E.f6.add(ret.y, yl0, xl1);
+}
+
+// f_{|x|,Q}(P), conjugated because x is negative.
+template <typename Engine>
+typename Engine::F12Element
+Verifier<Engine>::miller(typename Engine::G2Point& q, typename Engine::G1Point& p, Bls12Pairing)
+{
+    typename Engine::F12Element f = E.f12.one();
+
+    typename Engine::G2PointAffine qAffine;
+    typename Engine::G1PointAffine pAffine;
+    typename Engine::G2Point r, newR;
+    typename Engine::F2Element qy2, a, b, c;
+
+    E.g2.copy(qAffine, q);
+    E.g1.copy(pAffine, p);
+    E.g2.copy(r, qAffine);
+    E.f2.square(qy2, qAffine.y);
+
+    for (int i = Bls12AbsXTopBit - 1; i >= 0; i--) {
+
+        E.f12.square(f, f);
+
+        lineFunctionDouble(r, pAffine, a, b, c, newR);
+        mulLine(f, a, b, c, Bls12Pairing());
+        E.g2.copy(r, newR);
+
+        if (Bls12AbsX[i >> 3] & (1 << (i & 7))) {
+            lineFunctionAdd(r, qAffine, pAffine, qy2, a, b, c, newR);
+            mulLine(f, a, b, c, Bls12Pairing());
+            E.g2.copy(r, newR);
+        }
+    }
+
+    E.f12.conjugate(f, f);
+
+    return f;
+}
+
+// r = a^x. a must be in the cyclotomic subgroup, where conjugation inverts.
+template <typename Engine>
+void Verifier<Engine>::expByX(
+    typename Engine::F12Element& r,
+    typename Engine::F12Element& a,
+    Bls12Pairing)
+{
+    E.f12.exp(r, a, const_cast<uint8_t *>(Bls12AbsX), sizeof(Bls12AbsX));
+    E.f12.conjugate(r, r);
+}
+
+// zkcrypto's final exponentiation: the easy part f^((p^6 - 1)(p^2 + 1)),
+// then the hard part of Hayashida, Hayasaka and Teruya (eprint 2020/875),
+// which raises to 3 (p^4 - p^2 + 1) / r. The factor 3 is coprime to r, so
+// the result is 1 exactly when f^((p^12 - 1)/r) is.
+template <typename Engine>
+typename Engine::F12Element
+Verifier<Engine>::finalExponentiation(typename Engine::F12Element& in, Bls12Pairing)
+{
+    typename Engine::F12Element f, t, t0, t1, t2, t3, t4;
+
+    E.f12.inv(t, in);
+    E.f12.conjugate(t2, in);            // in^(p^6)
+    E.f12.mul(t2, t2, t);               // in^(p^6 - 1)
+    E.f12.FrobeniusP2(t, t2);
+    E.f12.mul(t2, t, t2);               // in^((p^6 - 1)(p^2 + 1))
+
+    E.f12.copy(f, t2);
+    E.f12.square(t1, t2);
+    E.f12.conjugate(t1, t1);
+    expByX(t3, t2, Bls12Pairing());
+    E.f12.mul(t4, t1, t3);
+    expByX(t1, t4, Bls12Pairing());
+    E.f12.conjugate(t4, t4);
+    E.f12.mul(f, f, t4);
+    E.f12.square(t4, t3);
+    expByX(t0, t1, Bls12Pairing());
+    E.f12.mul(t3, t3, t0);
+    E.f12.FrobeniusP2(t3, t3);
+    E.f12.mul(f, f, t3);
+    expByX(t, t0, Bls12Pairing());
+    E.f12.mul(t4, t4, t);
+    expByX(t, t4, Bls12Pairing());
+    E.f12.mul(f, f, t);
+    E.f12.conjugate(t, t2);
+    E.f12.mul(t4, t4, t);
+    E.f12.mul(t2, t2, t1);
+    E.f12.Frobenius(t2, t2);
+    E.f12.FrobeniusP2(t2, t2);          // p^3
+    E.f12.mul(f, f, t2);
+    E.f12.Frobenius(t4, t4);
+    E.f12.mul(f, f, t4);
+
+    return f;
 }
 
 } // namespace

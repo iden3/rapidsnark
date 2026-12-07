@@ -8,8 +8,9 @@
 #                    so every constraint holds except the ones tying the public
 #                    signals to the rest (gnark's bad-witness cases).
 #
-# Outputs: circuit_final.zkey, verification_key.json, witness.wtns and, with
-# bad_input.json, bad_witness.wtns.
+# Outputs: circuit_final.zkey, verification_key.json, witness.wtns, snarkjs's
+# own proof of it (proof.json, public.json) and, with bad_input.json,
+# bad_witness.wtns.
 #
 # Needs circom (2.x), snarkjs and node on PATH. The trusted setup is a throwaway
 # single-contributor ceremony: fine for tests, never for production keys.
@@ -50,7 +51,7 @@ for dir in "$CIRCUITS"/*/; do
         fi
     fi
 
-    # Sanity check that snarkjs itself accepts the fixture.
-    snarkjs groth16 prove "$dir/circuit_final.zkey" "$dir/witness.wtns" "$out/proof.json" "$out/public.json"
-    snarkjs groth16 verify "$dir/verification_key.json" "$out/public.json" "$out/proof.json"
+    # snarkjs's proof, which rapidsnark's verifier is tested against.
+    snarkjs groth16 prove "$dir/circuit_final.zkey" "$dir/witness.wtns" "$dir/proof.json" "$dir/public.json"
+    snarkjs groth16 verify "$dir/verification_key.json" "$dir/public.json" "$dir/proof.json"
 done

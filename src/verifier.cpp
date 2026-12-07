@@ -2,39 +2,24 @@
 #include <cstring>
 #include <stdexcept>
 
-#include "verifier.h"
-
-#ifdef RAPIDSNARK_NO_BN254
-
-// The verifier only has a BN254 pairing, so a build without BN254 cannot
-// verify anything. The function stays so the library keeps its API.
-int
-groth16_verify(const char    * /* proof */,
-               const char    * /* inputs */,
-               const char    * /* verification_key */,
-               char          *error_msg,
-               unsigned long  error_msg_maxsize)
-{
-    if (error_msg) {
-        strncpy(error_msg,
-                "the verifier needs BN254, but rapidsnark was built with USE_BN254=OFF",
-                error_msg_maxsize);
-    }
-    return VERIFIER_ERROR;
-}
-
-#else
-
-#include <alt_bn128.hpp>
 #include <nlohmann/json.hpp>
+
+#ifndef RAPIDSNARK_NO_BN254
+#include <alt_bn128.hpp>
+#endif
+#ifndef RAPIDSNARK_NO_BLS12_381
+#include <bls12_381.hpp>
+#endif
 #include "groth16.hpp"
+#include "verifier.h"
 
 using json = nlohmann::json;
 
-static Groth16::Proof<AltBn128::Engine>
+template <typename Engine>
+static Groth16::Proof<Engine>
 parse_proof(const char *proof_str)
 {
-    Groth16::Proof<AltBn128::Engine> proof(AltBn128::Engine::engine);
+    Groth16::Proof<Engine> proof(Engine::engine);
 
     try {
         json proof_json = json::parse(proof_str);
@@ -54,10 +39,11 @@ parse_proof(const char *proof_str)
     return proof;
 }
 
-static std::vector<AltBn128::FrElement>
+template <typename Engine>
+static std::vector<typename Engine::FrElement>
 parse_inputs(const char *inputs_str)
 {
-    std::vector<AltBn128::FrElement> inputs;
+    std::vector<typename Engine::FrElement> inputs;
 
     try {
         json inputs_json = json::parse(inputs_str);
@@ -71,9 +57,9 @@ parse_inputs(const char *inputs_str)
         inputs.reserve(inputs_str_vec.size());
 
         for (const auto& elem: inputs_str_vec) {
-            AltBn128::FrElement aux;
+            typename Engine::FrElement aux;
 
-            AltBn128::Fr.fromString(aux, elem);
+            Engine::engine.fr.fromString(aux, elem);
             inputs.push_back(aux);
         }
 
@@ -84,49 +70,59 @@ parse_inputs(const char *inputs_str)
     return inputs;
 }
 
-class UnsupportedCurveError : public std::invalid_argument
+// The key's JSON and the curve it names.
+static json
+parse_key_json(const char *key_str, std::string &curve)
 {
-public:
-    explicit UnsupportedCurveError(const std::string &curve)
-        : std::invalid_argument("verification key curve '" + curve
-                                + "' is not supported by the verifier (only bn128 is)") {}
-};
-
-static Groth16::VerificationKey<AltBn128::Engine>
-parse_key(const char *key_str)
-{
-    Groth16::VerificationKey<AltBn128::Engine> key(AltBn128::Engine::engine);
-
     try {
         json key_json = json::parse(key_str);
 
         auto protocol = key_json["protocol"].template get<std::string>();
-        auto curve    = key_json["curve"].template get<std::string>();
-        auto nPublic  = key_json["nPublic"].template get<int64_t>();
+        curve = key_json["curve"].template get<std::string>();
+        key_json["nPublic"].template get<int64_t>();
 
         if (protocol != "groth16") {
             throw std::invalid_argument("invalid verification key data");
         }
 
-        // The prover handles BLS12-381, but there is no BLS12-381 pairing yet.
-        if (curve != "bn128") {
-            throw UnsupportedCurveError(curve);
-        }
+        return key_json;
 
+    } catch(...) {
+        throw std::invalid_argument("invalid verification key data");
+    }
+}
+
+template <typename Engine>
+static Groth16::VerificationKey<Engine>
+parse_key(const json &key_json)
+{
+    Groth16::VerificationKey<Engine> key(Engine::engine);
+
+    try {
         key.fromJson(key_json);
 
         if (key.IC.empty()) {
             throw std::invalid_argument("invalid verification key data");
         }
 
-    } catch (const UnsupportedCurveError &) {
-        throw;
-
     } catch(...) {
         throw std::invalid_argument("invalid verification key data");
     }
 
     return key;
+}
+
+template <typename Engine>
+static bool
+verify_on_curve(const json &key_json, const char *proof, const char *inputs)
+{
+    auto key_value = parse_key<Engine>(key_json);
+    auto proof_value = parse_proof<Engine>(proof);
+    auto inputs_value = parse_inputs<Engine>(inputs);
+
+    Groth16::Verifier<Engine> verifier;
+
+    return verifier.verify(proof_value, inputs_value, key_value);
 }
 
 int
@@ -139,14 +135,30 @@ groth16_verify(const char    *proof,
     try {
 
         // The key goes first: it names the curve, and the proof and inputs
-        // can only be parsed meaningfully on a supported one.
-        auto key_value = parse_key(verification_key);
-        auto proof_value = parse_proof(proof);
-        auto inputs_value = parse_inputs(inputs);
+        // can only be parsed once the curve is known.
+        std::string curve;
+        json key_json = parse_key_json(verification_key, curve);
 
-        Groth16::Verifier<AltBn128::Engine> verifier;
+        bool valid;
 
-        bool valid = verifier.verify(proof_value, inputs_value, key_value);
+        if (curve == "bn128") {
+#ifndef RAPIDSNARK_NO_BN254
+            valid = verify_on_curve<AltBn128::Engine>(key_json, proof, inputs);
+#else
+            throw std::invalid_argument("verification key curve 'bn128' is not supported: "
+                                        "rapidsnark was built with USE_BN254=OFF");
+#endif
+        } else if (curve == "bls12381") {
+#ifndef RAPIDSNARK_NO_BLS12_381
+            valid = verify_on_curve<Bls12381::Engine>(key_json, proof, inputs);
+#else
+            throw std::invalid_argument("verification key curve 'bls12381' is not supported: "
+                                        "rapidsnark was built with USE_BLS12_381=OFF");
+#endif
+        } else {
+            throw std::invalid_argument("verification key curve '" + curve + "' is not supported "
+                                        "(only bn128 and bls12381 are)");
+        }
 
         return valid ? VERIFIER_VALID_PROOF : VERIFIER_INVALID_PROOF;
 
@@ -174,5 +186,3 @@ groth16_verify(const char    *proof,
 
     return VERIFIER_INVALID_PROOF;
 }
-
-#endif // RAPIDSNARK_NO_BN254

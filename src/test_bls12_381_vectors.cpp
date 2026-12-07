@@ -1,9 +1,10 @@
 // Checks the BLS12-381 group arithmetic the Groth16 prover runs (addition,
-// scalar multiplication and MSM in G1 and G2) against published vectors:
+// scalar multiplication and MSM in G1 and G2) and the verifier's pairing
+// against published vectors:
 //
 //  - EIP-2537 (ethereum/EIPs assets/eip-2537): G1/G2 addition, scalar
-//    multiplication and multi-scalar multiplication, with expected results
-//    produced by independent implementations.
+//    multiplication, multi-scalar multiplication and pairing checks, with
+//    expected results produced by independent implementations.
 //  - zkcrypto bls12_381, reused by arkworks ark-bls12-381: k*G for
 //    k = 0..999 in G1 and G2.
 //
@@ -24,6 +25,7 @@
 #include <nlohmann/json.hpp>
 
 #include "bls12_381.hpp"
+#include "groth16.hpp"
 
 using json = nlohmann::json;
 
@@ -287,6 +289,44 @@ void zkcryptoMultiples(const std::string &path)
     gmp_randclear(rnd);
 }
 
+typedef Groth16::Verifier<Bls12381::Engine> Verifier;
+
+// EIP-2537 pairing input: pairs of a G1 point (128 bytes) and a G2 point
+// (256 bytes).
+void decodePairs(const std::vector<uint8_t> &in,
+                 std::vector<G1::CurveT::PointAffine> &g1,
+                 std::vector<G2::CurveT::PointAffine> &g2)
+{
+    const size_t pairBytes = G1::eipPointBytes + G2::eipPointBytes;
+    const size_t n = in.size() / pairBytes;
+    g1.resize(n);
+    g2.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        G1::decodeEip(g1[i], in.data() + i * pairBytes);
+        G2::decodeEip(g2[i], in.data() + i * pairBytes + G1::eipPointBytes);
+    }
+}
+
+void eipPairing(const std::string &path)
+{
+    Verifier verifier;
+    for (const auto &v : readVectors(path)) {
+        const std::string name = path + ": " + v["Name"].get<std::string>();
+        std::vector<G1::CurveT::PointAffine> g1Affine;
+        std::vector<G2::CurveT::PointAffine> g2Affine;
+        decodePairs(fromHex(v["Input"]), g1Affine, g2Affine);
+        const bool expected = fromHex(v["Expected"]).back() == 1;
+
+        std::vector<G1::CurveT::Point> g1(g1Affine.size());
+        std::vector<G2::CurveT::Point> g2(g2Affine.size());
+        for (size_t i = 0; i < g1.size(); i++) {
+            G1::curve().copy(g1[i], g1Affine[i]);
+            G2::curve().copy(g2[i], g2Affine[i]);
+        }
+        check(verifier.pairingCheck(g1, g2) == expected, name);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -306,6 +346,7 @@ int main(int argc, char **argv)
         eipMsm<G2>(dir + "/eip2537/msm_G2_bls.json");
         zkcryptoMultiples<G1>(dir + "/zkcrypto/g1_uncompressed_valid_test_vectors.dat");
         zkcryptoMultiples<G2>(dir + "/zkcrypto/g2_uncompressed_valid_test_vectors.dat");
+        eipPairing(dir + "/eip2537/pairing_check_bls.json");
 
     } catch (const std::exception &e) {
         std::cerr << "ERROR: " << e.what() << std::endl;

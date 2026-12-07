@@ -2,7 +2,7 @@
 
 Groth16 test circuits from snarkjs, gnark and arkworks, ported to circom where
 needed and compiled with `circom -p bls12381`. `tools/test_bls12381.sh` proves
-each with rapidsnark and verifies with snarkjs;
+each with rapidsnark and verifies with both snarkjs and rapidsnark;
 `tools/gen_bls12381_testdata.sh` regenerates the keys and witnesses (throwaway
 trusted setup, test use only).
 
@@ -20,6 +20,8 @@ version here uses fixed pseudo-random a and b (SHA-256 of a label, mod r).
 ## Files
 
 - `input.json`, `witness.wtns`: a satisfying witness
+- `proof.json`, `public.json`: snarkjs's proof of that witness, which ctest
+  verifies with rapidsnark's verifier (`bls12_381_verify_*`)
 - `bad_input.json`, `bad_public.json`, `bad_witness.wtns`: gnark's failing
   inputs. circom refuses to compute a witness that breaks a constraint, so
   `bad_witness.wtns` is the witness of the valid `bad_input.json` with its

@@ -222,6 +222,28 @@ if(BUILD_TESTS)
         endif()
         add_test(NAME bls12_381_vectors
                 COMMAND test_bls12_381_vectors ${CMAKE_SOURCE_DIR}/testdata/bls12381/vectors)
+
+        # snarkjs's own proofs of the test circuits verify, and fail against
+        # the wrong public signals.
+        set(BLS_CIRCUITS ${CMAKE_SOURCE_DIR}/testdata/bls12381/circuits)
+        foreach(circuit snarkjs_multiplier cubic repeated_squaring repeated_mul)
+            add_test(NAME bls12_381_verify_${circuit}
+                    COMMAND verifier ${BLS_CIRCUITS}/${circuit}/verification_key.json
+                                     ${BLS_CIRCUITS}/${circuit}/public.json
+                                     ${BLS_CIRCUITS}/${circuit}/proof.json)
+            set_tests_properties(bls12_381_verify_${circuit}
+                    PROPERTIES PASS_REGULAR_EXPRESSION "Result: Valid proof")
+        endforeach()
+        add_test(NAME bls12_381_verify_rejects_wrong_public
+                COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
+                                 ${BLS_CIRCUITS}/repeated_mul/wrong_public.json
+                                 ${BLS_CIRCUITS}/repeated_mul/proof.json)
+        add_test(NAME bls12_381_verify_rejects_bad_public
+                COMMAND verifier ${BLS_CIRCUITS}/cubic/verification_key.json
+                                 ${BLS_CIRCUITS}/cubic/bad_public.json
+                                 ${BLS_CIRCUITS}/cubic/proof.json)
+        set_tests_properties(bls12_381_verify_rejects_wrong_public bls12_381_verify_rejects_bad_public
+                PROPERTIES PASS_REGULAR_EXPRESSION "Result: Invalid proof")
     endif()
 
     # A curve left out of the build must be refused by name, not mis-proved.
@@ -230,7 +252,6 @@ if(BUILD_TESTS)
                 COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/circuit_final.zkey
                                ${CMAKE_SOURCE_DIR}/testdata/witness.wtns
                                excluded_proof.json excluded_public.json)
-        # The verifier is BN254-only, so without BN254 it refuses any input.
         add_test(NAME bn254_excluded_verifier
                 COMMAND verifier ${CMAKE_SOURCE_DIR}/testdata/verification_key.json
                                  ${CMAKE_SOURCE_DIR}/testdata/verification_key.json
@@ -244,7 +265,10 @@ if(BUILD_TESTS)
         add_test(NAME bls12_381_excluded_prover
                 COMMAND prover ${BLS_FIXTURE}/circuit_final.zkey ${BLS_FIXTURE}/witness.wtns
                                excluded_proof.json excluded_public.json)
-        set_tests_properties(bls12_381_excluded_prover
+        add_test(NAME bls12_381_excluded_verifier
+                COMMAND verifier ${BLS_FIXTURE}/verification_key.json
+                                 ${BLS_FIXTURE}/public.json ${BLS_FIXTURE}/proof.json)
+        set_tests_properties(bls12_381_excluded_prover bls12_381_excluded_verifier
                 PROPERTIES PASS_REGULAR_EXPRESSION "USE_BLS12_381=OFF")
     endif()
 endif()

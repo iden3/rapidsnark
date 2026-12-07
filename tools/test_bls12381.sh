@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# End-to-end tests of BLS12-381 proving on the circuits in
+# End-to-end tests of BLS12-381 proving and verifying on the circuits in
 # testdata/bls12381/circuits (snarkjs's, gnark's and arkworks' own Groth16 test
-# circuits). rapidsnark has no BLS12-381 verifier yet, so snarkjs verifies.
+# circuits). Every proof is checked by both snarkjs and rapidsnark's verifier
+# (the one next to the prover binary), which must agree.
 #
 # For every circuit:
 #   - the proof verifies, and the public signals match what snarkjs outputs
@@ -27,8 +28,27 @@ failed=0
 ok()   { echo "ok   - $*"; passed=$((passed + 1)); }
 fail() { echo "FAIL - $*"; failed=$((failed + 1)); }
 
+VERIFIER="$(dirname "$PROVER")/verifier"
+
+# Succeeds when the proof verifies. A verifier error, or snarkjs and
+# rapidsnark disagreeing, is a failure of its own.
 verifies() {   # <vkey> <public> <proof>
     $SNARKJS groth16 verify "$1" "$2" "$3" > "$WORK/verify.log" 2>&1
+    local snarkjs=$?
+    "$VERIFIER" "$1" "$2" "$3" > "$WORK/native_verify.log" 2>&1
+    local native
+    if grep -q "Result: Valid proof" "$WORK/native_verify.log"; then
+        native=0
+    elif grep -q "Result: Invalid proof" "$WORK/native_verify.log"; then
+        native=1
+    else
+        fail "rapidsnark's verifier failed on $3 with $2: $(cat "$WORK/native_verify.log")"
+        return 1
+    fi
+    if [ "$snarkjs" -ne "$native" ]; then
+        fail "snarkjs (exit $snarkjs) and rapidsnark's verifier ($(cat "$WORK/native_verify.log")) disagree on $3 with $2"
+    fi
+    return "$snarkjs"
 }
 
 for dir in "$CIRCUITS"/*/; do

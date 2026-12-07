@@ -3,7 +3,8 @@
 //
 //   node tools/import_bls12381_vectors.js <eip-2537 assets dir> <ark-bls12-381 src/curves/tests dir>
 //
-// EIP-2537 (ethereum/EIPs assets/eip-2537): add and mul files are copied whole.
+// EIP-2537 (ethereum/EIPs assets/eip-2537): add, mul and pairing files are
+// copied whole.
 // The MSM files are 10 MB, almost all of it one random "discount_table" series
 // with one case per size from 1 to 149 pairs; we keep every hand-written edge
 // case plus the series sizes in MSM_SIZES.
@@ -25,7 +26,8 @@ fs.mkdirSync(path.join(out, "zkcrypto"), { recursive: true });
 
 const MSM_SIZES = new Set([...Array.from({ length: 16 }, (_, i) => i + 1), 32, 64, 128, 149]);
 
-for (const f of ["add_G1_bls.json", "add_G2_bls.json", "mul_G1_bls.json", "mul_G2_bls.json"]) {
+for (const f of ["add_G1_bls.json", "add_G2_bls.json", "mul_G1_bls.json", "mul_G2_bls.json",
+                 "pairing_check_bls.json"]) {
     fs.copyFileSync(path.join(eipDir, f), path.join(out, "eip2537", f));
 }
 

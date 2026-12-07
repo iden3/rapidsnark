@@ -6,7 +6,7 @@
 
 Rapidsnark is a fast zkSnark proof generator written in C++ and Intel/ARM assembly. It generates proofs for circuits created with [circom](https://github.com/iden3/circom) and [snarkjs](https://github.com/iden3/snarkjs).
 
-Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` handle BN254 only; verify BLS12-381 proofs with snarkjs for now.
+Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key.
 
 ## Dependencies
 
@@ -119,11 +119,10 @@ make ios EXTRA_CMAKE_ARGS=-DUSE_BN254=OFF           # BLS12-381 only
 ```
 
 The build then has no code or field libraries for that curve (`libfq`/`libfr`
-for BN254, `libbls12381fq`/`libbls12381fr` for BLS12-381), and the prover
-refuses its zkeys with an error that names the option. The verifier handles
-BN254 only, so without BN254 `verifier` and `groth16_verify` return an error
-for any input. On x86_64 Linux, leaving BLS12-381 out makes the stripped
-`librapidsnark.so` 32% smaller and `prover` 38% smaller.
+for BN254, `libbls12381fq`/`libbls12381fr` for BLS12-381), and the prover and
+verifier refuse its zkeys and verification keys with an error that names the
+option. On x86_64 Linux, leaving BLS12-381 out makes the stripped
+`librapidsnark.so` 35% smaller and `prover` 39% smaller.
 
 ## Building proof
 

@@ -1,8 +1,8 @@
 # BLS12-381 test vectors
 
 Published vectors that `src/test_bls12_381_vectors.cpp` (ctest `bls12_381_vectors`)
-checks rapidsnark's BLS12-381 G1/G2 arithmetic against. They are imported with
-`tools/import_bls12381_vectors.js`.
+checks rapidsnark's BLS12-381 G1/G2 arithmetic and pairing against. They are
+imported with `tools/import_bls12381_vectors.js`.
 
 ## eip2537/
 
@@ -16,6 +16,7 @@ The same vectors ship with go-ethereum and the other Ethereum client test suites
 | `add_G1_bls.json`, `add_G2_bls.json` | point addition | 9 + 9, complete |
 | `mul_G1_bls.json`, `mul_G2_bls.json` | scalar multiplication | 11 + 11, complete |
 | `msm_G1_bls.json`, `msm_G2_bls.json` | multi-scalar multiplication | 34 + 35, subset |
+| `pairing_check_bls.json` | pairing check (product of pairings = 1) | 15, complete |
 
 The upstream MSM files are 10 MB, almost all of it one series of random cases
 (`*_discount_table_N`, one per size from 1 to 149 pairs). The subset keeps every
