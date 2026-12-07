@@ -22,6 +22,12 @@ version here uses fixed pseudo-random a and b (SHA-256 of a label, mod r).
 - `input.json`, `witness.wtns`: a satisfying witness
 - `proof.json`, `public.json`: snarkjs's proof of that witness, which ctest
   verifies with rapidsnark's verifier (`bls12_381_verify_*`)
+- `repeated_mul/proof_not_in_subgroup.json`: `proof.json` with a point of order
+  3 added to `pi_a`. It still passes the pairing check, so only the verifier's
+  subgroup check rejects it.
+- `repeated_mul/public_not_reduced.json`: `public.json` with r added to the
+  signal, which the verifier must reject as snarkjs does.
+  Both come from `tools/bls12381_invalid_proof.js`.
 - `bad_input.json`, `bad_public.json`, `bad_witness.wtns`: gnark's failing
   inputs. circom refuses to compute a witness that breaks a constraint, so
   `bad_witness.wtns` is the witness of the valid `bad_input.json` with its

@@ -17,11 +17,16 @@ The same vectors ship with go-ethereum and the other Ethereum client test suites
 | `mul_G1_bls.json`, `mul_G2_bls.json` | scalar multiplication | 11 + 11, complete |
 | `msm_G1_bls.json`, `msm_G2_bls.json` | multi-scalar multiplication | 34 + 35, subset |
 | `pairing_check_bls.json` | pairing check (product of pairings = 1) | 15, complete |
+| `fail-pairing_check_bls.json` | pairing inputs the precompile must reject | 25, complete |
 
 The upstream MSM files are 10 MB, almost all of it one series of random cases
 (`*_discount_table_N`, one per size from 1 to 149 pairs). The subset keeps every
 hand-written case (points at infinity, zero and one scalars, scalars at or above
 the group order) and the series sizes 1-16, 32, 64, 128 and 149.
+
+Of the 25 rejected pairing inputs, the test uses the 14 with a point off the
+curve or outside the prime-order subgroup; the others are byte-encoding errors
+that JSON proofs cannot contain.
 
 Encoding: base field elements are 64 big-endian bytes (top 16 zero); G2
 coordinates are `c0 || c1`; scalars are 32 big-endian bytes, not reduced mod r;

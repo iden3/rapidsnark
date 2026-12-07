@@ -1,10 +1,11 @@
 // Checks the BLS12-381 group arithmetic the Groth16 prover runs (addition,
-// scalar multiplication and MSM in G1 and G2) and the verifier's pairing
-// against published vectors:
+// scalar multiplication and MSM in G1 and G2) and the verifier's pairing and
+// point checks against published vectors:
 //
 //  - EIP-2537 (ethereum/EIPs assets/eip-2537): G1/G2 addition, scalar
 //    multiplication, multi-scalar multiplication and pairing checks, with
-//    expected results produced by independent implementations.
+//    expected results produced by independent implementations, and pairing
+//    inputs with points off the curve or outside the subgroup.
 //  - zkcrypto bls12_381, reused by arkworks ark-bls12-381: k*G for
 //    k = 0..999 in G1 and G2.
 //
@@ -320,11 +321,39 @@ void eipPairing(const std::string &path)
         std::vector<G1::CurveT::Point> g1(g1Affine.size());
         std::vector<G2::CurveT::Point> g2(g2Affine.size());
         for (size_t i = 0; i < g1.size(); i++) {
+            check(verifier.isValid(g1Affine[i]), name + ": G1 point " + std::to_string(i) + " is valid");
+            check(verifier.isValid(g2Affine[i]), name + ": G2 point " + std::to_string(i) + " is valid");
             G1::curve().copy(g1[i], g1Affine[i]);
             G2::curve().copy(g2[i], g2Affine[i]);
         }
         check(verifier.pairingCheck(g1, g2) == expected, name);
     }
+}
+
+// The cases with a point off the curve or outside the prime-order subgroup.
+// The others are byte-encoding errors, which JSON proofs cannot have.
+void eipPairingInvalidPoints(const std::string &path)
+{
+    Verifier verifier;
+    int cases = 0;
+    for (const auto &v : readVectors(path)) {
+        const std::string error = v["ExpectedError"];
+        if (error.find("not on curve") == std::string::npos &&
+            error.find("subgroup") == std::string::npos) {
+            continue;
+        }
+        cases++;
+        std::vector<G1::CurveT::PointAffine> g1;
+        std::vector<G2::CurveT::PointAffine> g2;
+        decodePairs(fromHex(v["Input"]), g1, g2);
+
+        bool rejected = false;
+        for (size_t i = 0; i < g1.size(); i++) {
+            rejected = rejected || !verifier.isValid(g1[i]) || !verifier.isValid(g2[i]);
+        }
+        check(rejected, path + ": " + v["Name"].get<std::string>() + " (" + error + ")");
+    }
+    check(cases == 14, path + ": expected 14 invalid-point cases, found " + std::to_string(cases));
 }
 
 }  // namespace
@@ -347,6 +376,7 @@ int main(int argc, char **argv)
         zkcryptoMultiples<G1>(dir + "/zkcrypto/g1_uncompressed_valid_test_vectors.dat");
         zkcryptoMultiples<G2>(dir + "/zkcrypto/g2_uncompressed_valid_test_vectors.dat");
         eipPairing(dir + "/eip2537/pairing_check_bls.json");
+        eipPairingInvalidPoints(dir + "/eip2537/fail-pairing_check_bls.json");
 
     } catch (const std::exception &e) {
         std::cerr << "ERROR: " << e.what() << std::endl;

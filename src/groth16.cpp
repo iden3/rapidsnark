@@ -378,12 +378,67 @@ void Verifier<Engine>::initPairing(BnPairing)
                     "21888242871839275220042445260109153167277707414472061641714758635765020556616");
 }
 
+// y^2 = x^3 + a x + b, or the point at infinity.
+template <typename CurveT>
+static bool
+isOnCurve(CurveT &c, typename CurveT::PointAffine &p)
+{
+    if (c.isZero(p)) {
+        return true;
+    }
+
+    decltype(p.x) y2, rhs, ax;
+
+    c.F.square(y2, p.y);
+    c.F.square(rhs, p.x);
+    c.F.mul(rhs, rhs, p.x);
+    c.F.mul(ax, c.a(), p.x);
+    c.F.add(rhs, rhs, ax);
+    c.F.add(rhs, rhs, c.b());
+
+    return c.F.eq(y2, rhs);
+}
+
+// r P = 0, computed as (r - 1) P + P. p must be on the curve.
+template <typename CurveT, typename ScalarField>
+static bool
+isInSubgroup(CurveT &c, ScalarField &fr, typename CurveT::PointAffine &p)
+{
+    typename ScalarField::Element rMinus1;
+    fr.fromMontgomery(rMinus1, fr.negOne());
+
+    typename CurveT::Point t;
+    c.mulByScalar(t, p, (uint8_t *)&rMinus1, sizeof(rMinus1));
+    c.add(t, t, p);
+
+    return c.isZero(t);
+}
+
+template <typename Engine>
+bool Verifier<Engine>::isValid(typename Engine::G1PointAffine &p)
+{
+    return isOnCurve(E.g1, p) && isInSubgroup(E.g1, E.fr, p);
+}
+
+template <typename Engine>
+bool Verifier<Engine>::isValid(typename Engine::G2PointAffine &p)
+{
+    return isOnCurve(E.g2, p) && isInSubgroup(E.g2, E.fr, p);
+}
+
 template <typename Engine>
 bool Verifier<Engine>::verify(Proof<Engine> &proof, InputsVector &inputs,
                              VerificationKey<Engine> &key)
 {
     if (inputs.size() + 1 != key.IC.size()) {
         throw std::invalid_argument("len(inputs)+1 != len(vk.IC)");
+    }
+
+    // Off the curve the pairing means nothing. Outside the subgroup it can
+    // still pass: adding a point of small order to A leaves e(A, B) as it
+    // is, so the altered proof would verify too.
+    if (!isValid(proof.A) || !isValid(proof.B) || !isValid(proof.C)) {
+        return false;
     }
 
     typename Engine::G1Point vkX = E.g1.zero();

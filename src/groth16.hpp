@@ -165,6 +165,8 @@ namespace Groth16 {
     public:
         Verifier();
 
+        // False also when a proof point is off the curve or outside the
+        // prime-order subgroup.
         bool verify(
             Proof<Engine> &proof,
             InputsVector &inputs,
@@ -175,6 +177,11 @@ namespace Groth16 {
         bool pairingCheck(
             std::vector<typename Engine::G1Point> &g1,
             std::vector<typename Engine::G2Point> &g2);
+
+        // True when the point is on the curve and in the prime-order
+        // subgroup. The point at infinity is.
+        bool isValid(typename Engine::G1PointAffine &p);
+        bool isValid(typename Engine::G2PointAffine &p);
 
     private:
         void initPairing(BnPairing);

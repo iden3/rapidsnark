@@ -10,7 +10,8 @@
 #
 # Outputs: circuit_final.zkey, verification_key.json, witness.wtns, snarkjs's
 # own proof of it (proof.json, public.json) and, with bad_input.json,
-# bad_witness.wtns.
+# bad_witness.wtns. For repeated_mul also proof_not_in_subgroup.json and
+# public_not_reduced.json (tools/bls12381_invalid_proof.js).
 #
 # Needs circom (2.x), snarkjs and node on PATH. The trusted setup is a throwaway
 # single-contributor ceremony: fine for tests, never for production keys.
@@ -55,3 +56,5 @@ for dir in "$CIRCUITS"/*/; do
     snarkjs groth16 prove "$dir/circuit_final.zkey" "$dir/witness.wtns" "$dir/proof.json" "$dir/public.json"
     snarkjs groth16 verify "$dir/verification_key.json" "$dir/public.json" "$dir/proof.json"
 done
+
+node "$ROOT/tools/bls12381_invalid_proof.js" "$CIRCUITS/repeated_mul"

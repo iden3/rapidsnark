@@ -27,7 +27,7 @@ fs.mkdirSync(path.join(out, "zkcrypto"), { recursive: true });
 const MSM_SIZES = new Set([...Array.from({ length: 16 }, (_, i) => i + 1), 32, 64, 128, 149]);
 
 for (const f of ["add_G1_bls.json", "add_G2_bls.json", "mul_G1_bls.json", "mul_G2_bls.json",
-                 "pairing_check_bls.json"]) {
+                 "pairing_check_bls.json", "fail-pairing_check_bls.json"]) {
     fs.copyFileSync(path.join(eipDir, f), path.join(out, "eip2537", f));
 }
 

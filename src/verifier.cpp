@@ -39,11 +39,35 @@ parse_proof(const char *proof_str)
     return proof;
 }
 
+// Whether a decimal public input is a field element, in [0, r). Like snarkjs,
+// a proof with other inputs is not valid: it would verify against both x and
+// x + r.
+template <typename Engine>
+static bool
+is_field_element(const std::string &decimal)
+{
+    mpz_t value, max;
+    mpz_init(value);
+    if (mpz_set_str(value, decimal.c_str(), 10) != 0) {
+        mpz_clear(value);
+        throw std::invalid_argument("invalid inputs data");
+    }
+    mpz_init(max);
+    Engine::engine.fr.toMpz(max, Engine::engine.fr.negOne());
+
+    const bool in_field = mpz_sgn(value) >= 0 && mpz_cmp(value, max) <= 0;
+
+    mpz_clear(max);
+    mpz_clear(value);
+    return in_field;
+}
+
 template <typename Engine>
 static std::vector<typename Engine::FrElement>
-parse_inputs(const char *inputs_str)
+parse_inputs(const char *inputs_str, bool &all_in_field)
 {
     std::vector<typename Engine::FrElement> inputs;
+    all_in_field = true;
 
     try {
         json inputs_json = json::parse(inputs_str);
@@ -59,6 +83,7 @@ parse_inputs(const char *inputs_str)
         for (const auto& elem: inputs_str_vec) {
             typename Engine::FrElement aux;
 
+            all_in_field = all_in_field && is_field_element<Engine>(elem);
             Engine::engine.fr.fromString(aux, elem);
             inputs.push_back(aux);
         }
@@ -118,7 +143,12 @@ verify_on_curve(const json &key_json, const char *proof, const char *inputs)
 {
     auto key_value = parse_key<Engine>(key_json);
     auto proof_value = parse_proof<Engine>(proof);
-    auto inputs_value = parse_inputs<Engine>(inputs);
+    bool inputs_in_field;
+    auto inputs_value = parse_inputs<Engine>(inputs, inputs_in_field);
+
+    if (!inputs_in_field) {
+        return false;
+    }
 
     Groth16::Verifier<Engine> verifier;
 

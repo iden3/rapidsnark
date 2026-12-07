@@ -242,7 +242,19 @@ if(BUILD_TESTS)
                 COMMAND verifier ${BLS_CIRCUITS}/cubic/verification_key.json
                                  ${BLS_CIRCUITS}/cubic/bad_public.json
                                  ${BLS_CIRCUITS}/cubic/proof.json)
+        # snarkjs's proof with a point of order 3 added to pi_a: it still
+        # passes the pairing check, but pi_a is outside the subgroup.
+        add_test(NAME bls12_381_verify_rejects_point_outside_subgroup
+                COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
+                                 ${BLS_CIRCUITS}/repeated_mul/public.json
+                                 ${BLS_CIRCUITS}/repeated_mul/proof_not_in_subgroup.json)
+        # The public signal plus r, which is the same field element.
+        add_test(NAME bls12_381_verify_rejects_unreduced_public
+                COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
+                                 ${BLS_CIRCUITS}/repeated_mul/public_not_reduced.json
+                                 ${BLS_CIRCUITS}/repeated_mul/proof.json)
         set_tests_properties(bls12_381_verify_rejects_wrong_public bls12_381_verify_rejects_bad_public
+                bls12_381_verify_rejects_point_outside_subgroup bls12_381_verify_rejects_unreduced_public
                 PROPERTIES PASS_REGULAR_EXPRESSION "Result: Invalid proof")
     endif()
 
