@@ -180,6 +180,15 @@ if(BUILD_TESTS)
     target_link_libraries(test_public_size rapidsnarkStaticFrFq pthread)
     add_test(NAME test_public_size COMMAND test_public_size circuit_final.zkey 86
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/testdata)
+
+    # BLS12-381 group arithmetic against EIP-2537 and zkcrypto/arkworks vectors.
+    add_executable(test_bls12_381_vectors test_bls12_381_vectors.cpp)
+    target_link_libraries(test_bls12_381_vectors rapidsnarkStatic)
+    if(OpenMP_CXX_FOUND AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(test_bls12_381_vectors OpenMP::OpenMP_CXX)
+    endif()
+    add_test(NAME bls12_381_vectors
+            COMMAND test_bls12_381_vectors ${CMAKE_SOURCE_DIR}/testdata/bls12381/vectors)
 endif()
 
 if(OpenMP_CXX_FOUND)
