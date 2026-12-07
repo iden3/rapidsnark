@@ -1,17 +1,25 @@
 #include <string>
+#include <cstring>
 #include <stdexcept>
-#include <alt_bn128.hpp>
+
 #include <nlohmann/json.hpp>
 
-#include "verifier.h"
+#ifndef RAPIDSNARK_NO_BN254
+#include <alt_bn128.hpp>
+#endif
+#ifndef RAPIDSNARK_NO_BLS12_381
+#include <bls12_381.hpp>
+#endif
 #include "groth16.hpp"
+#include "verifier.h"
 
 using json = nlohmann::json;
 
-static Groth16::Proof<AltBn128::Engine>
+template <typename Engine>
+static Groth16::Proof<Engine>
 parse_proof(const char *proof_str)
 {
-    Groth16::Proof<AltBn128::Engine> proof(AltBn128::Engine::engine);
+    Groth16::Proof<Engine> proof(Engine::engine);
 
     try {
         json proof_json = json::parse(proof_str);
@@ -31,10 +39,35 @@ parse_proof(const char *proof_str)
     return proof;
 }
 
-static std::vector<AltBn128::FrElement>
-parse_inputs(const char *inputs_str)
+// Whether a decimal public input is a field element, in [0, r). Like snarkjs,
+// a proof with other inputs is not valid: it would verify against both x and
+// x + r.
+template <typename Engine>
+static bool
+is_field_element(const std::string &decimal)
 {
-    std::vector<AltBn128::FrElement> inputs;
+    mpz_t value, max;
+    mpz_init(value);
+    if (mpz_set_str(value, decimal.c_str(), 10) != 0) {
+        mpz_clear(value);
+        throw std::invalid_argument("invalid inputs data");
+    }
+    mpz_init(max);
+    Engine::engine.fr.toMpz(max, Engine::engine.fr.negOne());
+
+    const bool in_field = mpz_sgn(value) >= 0 && mpz_cmp(value, max) <= 0;
+
+    mpz_clear(max);
+    mpz_clear(value);
+    return in_field;
+}
+
+template <typename Engine>
+static std::vector<typename Engine::FrElement>
+parse_inputs(const char *inputs_str, bool &all_in_field)
+{
+    std::vector<typename Engine::FrElement> inputs;
+    all_in_field = true;
 
     try {
         json inputs_json = json::parse(inputs_str);
@@ -48,9 +81,10 @@ parse_inputs(const char *inputs_str)
         inputs.reserve(inputs_str_vec.size());
 
         for (const auto& elem: inputs_str_vec) {
-            AltBn128::FrElement aux;
+            typename Engine::FrElement aux;
 
-            AltBn128::Fr.fromString(aux, elem);
+            all_in_field = all_in_field && is_field_element<Engine>(elem);
+            Engine::engine.fr.fromString(aux, elem);
             inputs.push_back(aux);
         }
 
@@ -61,22 +95,35 @@ parse_inputs(const char *inputs_str)
     return inputs;
 }
 
-static Groth16::VerificationKey<AltBn128::Engine>
-parse_key(const char *key_str)
+// The key's JSON and the curve it names.
+static json
+parse_key_json(const char *key_str, std::string &curve)
 {
-    Groth16::VerificationKey<AltBn128::Engine> key(AltBn128::Engine::engine);
-
     try {
         json key_json = json::parse(key_str);
 
         auto protocol = key_json["protocol"].template get<std::string>();
-        auto curve    = key_json["curve"].template get<std::string>();
-        auto nPublic  = key_json["nPublic"].template get<int64_t>();
+        curve = key_json["curve"].template get<std::string>();
+        key_json["nPublic"].template get<int64_t>();
 
-        if (protocol != "groth16" || curve != "bn128") {
+        if (protocol != "groth16") {
             throw std::invalid_argument("invalid verification key data");
         }
 
+        return key_json;
+
+    } catch(...) {
+        throw std::invalid_argument("invalid verification key data");
+    }
+}
+
+template <typename Engine>
+static Groth16::VerificationKey<Engine>
+parse_key(const json &key_json)
+{
+    Groth16::VerificationKey<Engine> key(Engine::engine);
+
+    try {
         key.fromJson(key_json);
 
         if (key.IC.empty()) {
@@ -90,6 +137,24 @@ parse_key(const char *key_str)
     return key;
 }
 
+template <typename Engine>
+static bool
+verify_on_curve(const json &key_json, const char *proof, const char *inputs)
+{
+    auto key_value = parse_key<Engine>(key_json);
+    auto proof_value = parse_proof<Engine>(proof);
+    bool inputs_in_field;
+    auto inputs_value = parse_inputs<Engine>(inputs, inputs_in_field);
+
+    if (!inputs_in_field) {
+        return false;
+    }
+
+    Groth16::Verifier<Engine> verifier;
+
+    return verifier.verify(proof_value, inputs_value, key_value);
+}
+
 int
 groth16_verify(const char    *proof,
                const char    *inputs,
@@ -99,13 +164,31 @@ groth16_verify(const char    *proof,
 {
     try {
 
-        auto proof_value = parse_proof(proof);
-        auto inputs_value = parse_inputs(inputs);
-        auto key_value = parse_key(verification_key);
+        // The key goes first: it names the curve, and the proof and inputs
+        // can only be parsed once the curve is known.
+        std::string curve;
+        json key_json = parse_key_json(verification_key, curve);
 
-        Groth16::Verifier<AltBn128::Engine> verifier;
+        bool valid;
 
-        bool valid = verifier.verify(proof_value, inputs_value, key_value);
+        if (curve == "bn128") {
+#ifndef RAPIDSNARK_NO_BN254
+            valid = verify_on_curve<AltBn128::Engine>(key_json, proof, inputs);
+#else
+            throw std::invalid_argument("verification key curve 'bn128' is not supported: "
+                                        "rapidsnark was built with USE_BN254=OFF");
+#endif
+        } else if (curve == "bls12381") {
+#ifndef RAPIDSNARK_NO_BLS12_381
+            valid = verify_on_curve<Bls12381::Engine>(key_json, proof, inputs);
+#else
+            throw std::invalid_argument("verification key curve 'bls12381' is not supported: "
+                                        "rapidsnark was built with USE_BLS12_381=OFF");
+#endif
+        } else {
+            throw std::invalid_argument("verification key curve '" + curve + "' is not supported "
+                                        "(only bn128 and bls12381 are)");
+        }
 
         return valid ? VERIFIER_VALID_PROOF : VERIFIER_INVALID_PROOF;
 

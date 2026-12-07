@@ -3,7 +3,12 @@
 #include <cstring>
 #include <cstdarg>
 #include <stdexcept>
+#ifndef RAPIDSNARK_NO_BN254
 #include <alt_bn128.hpp>
+#endif
+#ifndef RAPIDSNARK_NO_BLS12_381
+#include <bls12_381.hpp>
+#endif
 #include <nlohmann/json.hpp>
 #include "prover.h"
 #include "groth16.hpp"
@@ -54,64 +59,109 @@ CopyErrorFmt(
     va_end(args);
 }
 
+// Large enough for a proof on any supported curve. The longest proof JSON is
+// 712 bytes on BN254 and 1016 bytes on BLS12-381 (null terminator included).
 static unsigned long long
 ProofBufferMinSize()
 {
-    return 810;
+    return 1120;
 }
 
+// Public signals are scalar field elements: at most 77 decimal digits on
+// both BN254 and BLS12-381.
 static unsigned long long
 PublicBufferMinSize(unsigned long long count)
 {
     return count * 82 + 4;
 }
 
+enum class CurveId { Bn254, Bls12381 };
+
+struct CurvePrimes {
+    CurveId     id;
+    const char *q;
+    const char *r;
+};
+
+// Every curve rapidsnark knows, including any left out of this build, so a
+// zkey for one of those is reported as such rather than as unknown.
+static const CurvePrimes KnownCurves[] = {
+    { CurveId::Bn254,
+      "21888242871839275222246405745257275088696311157297823662689037894645226208583",
+      "21888242871839275222246405745257275088548364400416034343698204186575808495617" },
+    { CurveId::Bls12381,
+      "4002409555221667393417789825735904156556882819939007885332058136124031650490837864442687629129015664037894272559787",
+      "52435875175126190479447740508185965837690552500527637822603658699938581184513" },
+};
+
 static bool
-PrimeIsValid(mpz_srcptr prime)
+PrimeEquals(mpz_srcptr prime, const char *decimal)
 {
-    mpz_t altBbn128r;
+    mpz_t expected;
+    mpz_init_set_str(expected, decimal, 10);
 
-    mpz_init(altBbn128r);
-    mpz_set_str(altBbn128r, "21888242871839275222246405745257275088548364400416034343698204186575808495617", 10);
+    const bool equal = (mpz_cmp(prime, expected) == 0);
 
-    const bool is_valid = (mpz_cmp(prime, altBbn128r) == 0);
+    mpz_clear(expected);
 
-    mpz_clear(altBbn128r);
-
-    return is_valid;
+    return equal;
 }
 
+static CurveId
+CurveOfZkey(const ZKeyUtils::Header &header)
+{
+    for (const auto &curve : KnownCurves) {
+        if (PrimeEquals(header.qPrime, curve.q) && PrimeEquals(header.rPrime, curve.r)) {
+            return curve.id;
+        }
+    }
+
+    throw std::invalid_argument("zkey curve not supported");
+}
+
+template <typename Engine>
 static std::string
-BuildPublicString(AltBn128::FrElement *wtnsData, uint32_t nPublic)
+BuildPublicString(typename Engine::FrElement *wtnsData, uint32_t nPublic)
 {
     json jsonPublic;
-    AltBn128::FrElement aux;
+    typename Engine::FrElement aux;
     for (u_int32_t i=1; i<= nPublic; i++) {
-        AltBn128::Fr.toMontgomery(aux, wtnsData[i]);
-        jsonPublic.push_back(AltBn128::Fr.toString(aux));
+        Engine::engine.fr.toMontgomery(aux, wtnsData[i]);
+        jsonPublic.push_back(Engine::engine.fr.toString(aux));
     }
 
     return jsonPublic.dump();
 }
 
+// Curve-independent handle behind the void* the C API hands out.
 class Groth16Prover
 {
-    BinFileUtils::BinFile zkey;
+public:
+    virtual ~Groth16Prover() {}
+
+    virtual void prove(const void         *wtns_buffer,
+                       unsigned long long  wtns_size,
+                       std::string        &stringProof,
+                       std::string        &stringPublic) = 0;
+
+    static Groth16Prover *create(const void *zkey_buffer, unsigned long long zkey_size);
+};
+
+template <typename Engine>
+class Groth16ProverForCurve : public Groth16Prover
+{
+    std::unique_ptr<BinFileUtils::BinFile> zkey;
     std::unique_ptr<ZKeyUtils::Header> zkeyHeader;
-    std::unique_ptr<Groth16::Prover<AltBn128::Engine>> prover;
+    std::unique_ptr<Groth16::Prover<Engine>> prover;
 
 public:
-    Groth16Prover(const void         *zkey_buffer,
-                  unsigned long long  zkey_size)
+    Groth16ProverForCurve(std::unique_ptr<BinFileUtils::BinFile> zkeyFile,
+                          std::unique_ptr<ZKeyUtils::Header>     header)
 
-        : zkey(zkey_buffer, zkey_size, "zkey", 1),
-          zkeyHeader(ZKeyUtils::loadHeader(&zkey))
+        : zkey(std::move(zkeyFile)),
+          zkeyHeader(std::move(header))
     {
-        if (!PrimeIsValid(zkeyHeader->rPrime)) {
-            throw std::invalid_argument("zkey curve not supported");
-        }
-
-        prover = Groth16::makeProver<AltBn128::Engine>(
+        prover = Groth16::makeProver<Engine>(
             zkeyHeader->nVars,
             zkeyHeader->nPublic,
             zkeyHeader->domainSize,
@@ -121,19 +171,19 @@ public:
             zkeyHeader->vk_beta2,
             zkeyHeader->vk_delta1,
             zkeyHeader->vk_delta2,
-            zkey.getSectionData(4),    // Coefs
-            zkey.getSectionData(5),    // pointsA
-            zkey.getSectionData(6),    // pointsB1
-            zkey.getSectionData(7),    // pointsB2
-            zkey.getSectionData(8),    // pointsC
-            zkey.getSectionData(9)     // pointsH1
+            zkey->getSectionData(4),    // Coefs
+            zkey->getSectionData(5),    // pointsA
+            zkey->getSectionData(6),    // pointsB1
+            zkey->getSectionData(7),    // pointsB2
+            zkey->getSectionData(8),    // pointsC
+            zkey->getSectionData(9)     // pointsH1
         );
     }
 
     void prove(const void         *wtns_buffer,
                unsigned long long  wtns_size,
                std::string        &stringProof,
-               std::string        &stringPublic)
+               std::string        &stringPublic) override
     {
         BinFileUtils::BinFile wtns(wtns_buffer, wtns_size, "wtns", 2);
         auto wtnsHeader = WtnsUtils::loadHeader(&wtns);
@@ -145,18 +195,43 @@ public:
                                         + std::to_string(wtnsHeader->nVars));
         }
 
-        if (!PrimeIsValid(wtnsHeader->prime)) {
+        if (mpz_cmp(wtnsHeader->prime, zkeyHeader->rPrime) != 0) {
             throw std::invalid_argument("different wtns curve");
         }
 
-        AltBn128::FrElement *wtnsData = (AltBn128::FrElement *)wtns.getSectionData(2);
+        auto *wtnsData = (typename Engine::FrElement *)wtns.getSectionData(2);
 
         auto proof = prover->prove(wtnsData);
 
         stringProof = proof->toJson().dump();
-        stringPublic = BuildPublicString(wtnsData, zkeyHeader->nPublic);
+        stringPublic = BuildPublicString<Engine>(wtnsData, zkeyHeader->nPublic);
     }
 };
+
+Groth16Prover *
+Groth16Prover::create(const void *zkey_buffer, unsigned long long zkey_size)
+{
+    std::unique_ptr<BinFileUtils::BinFile> zkey(
+        new BinFileUtils::BinFile(zkey_buffer, zkey_size, "zkey", 1));
+    std::unique_ptr<ZKeyUtils::Header> header = ZKeyUtils::loadHeader(zkey.get());
+
+    switch (CurveOfZkey(*header)) {
+    case CurveId::Bn254:
+#ifndef RAPIDSNARK_NO_BN254
+        return new Groth16ProverForCurve<AltBn128::Engine>(std::move(zkey), std::move(header));
+#else
+        throw std::invalid_argument("zkey curve BN254 is not supported: rapidsnark was built with USE_BN254=OFF");
+#endif
+    case CurveId::Bls12381:
+#ifndef RAPIDSNARK_NO_BLS12_381
+        return new Groth16ProverForCurve<Bls12381::Engine>(std::move(zkey), std::move(header));
+#else
+        throw std::invalid_argument("zkey curve BLS12-381 is not supported: rapidsnark was built with USE_BLS12_381=OFF");
+#endif
+    }
+
+    throw std::invalid_argument("zkey curve not supported");
+}
 
 int
 groth16_public_size_for_zkey_buf(
@@ -233,7 +308,7 @@ groth16_prover_create(
             throw std::invalid_argument("Null zkey buffer");
         }
 
-        Groth16Prover *prover = new Groth16Prover(zkey_buffer, zkey_size);
+        Groth16Prover *prover = Groth16Prover::create(zkey_buffer, zkey_size);
 
         *prover_object = prover;
 

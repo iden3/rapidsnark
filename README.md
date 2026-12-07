@@ -6,6 +6,8 @@
 
 Rapidsnark is a fast zkSnark proof generator written in C++ and Intel/ARM assembly. It generates proofs for circuits created with [circom](https://github.com/iden3/circom) and [snarkjs](https://github.com/iden3/snarkjs).
 
+Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key.
+
 ## Dependencies
 
 Install gcc, cmake, libsodium, and gmp (development libraries).
@@ -99,9 +101,28 @@ make ios_simulator
 
 Files that you need to copy to your XCode project to link against Rapidsnark:
 * build_prover_ios_simulator/src/Debug-iphonesimulator/librapidsnark.a
-* build_prover_ios_simulator/src/Debug-iphonesimulator/libfq.a
-* build_prover_ios_simulator/src/Debug-iphonesimulator/libfr.a
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libfq.a (BN254)
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libfr.a (BN254)
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libbls12381fq.a (BLS12-381)
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libbls12381fr.a (BLS12-381)
 * depends/gmp/package_iphone_simulator/lib/libgmp.a
+
+## Leaving a curve out of the build
+
+Both curves are built by default. A build that needs only one, such as a
+mobile app, can leave the other out with the CMake options `USE_BN254=OFF` or
+`USE_BLS12_381=OFF`. The Makefile targets take them in `EXTRA_CMAKE_ARGS`:
+
+```sh
+make android EXTRA_CMAKE_ARGS=-DUSE_BLS12_381=OFF   # BN254 only
+make ios EXTRA_CMAKE_ARGS=-DUSE_BN254=OFF           # BLS12-381 only
+```
+
+The build then has no code or field libraries for that curve (`libfq`/`libfr`
+for BN254, `libbls12381fq`/`libbls12381fr` for BLS12-381), and the prover and
+verifier refuse its zkeys and verification keys with an error that names the
+option. On x86_64 Linux, leaving BLS12-381 out makes the stripped
+`librapidsnark.so` 35% smaller and `prover` 39% smaller.
 
 ## Building proof
 

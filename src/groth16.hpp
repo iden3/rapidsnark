@@ -3,10 +3,16 @@
 
 #include <string>
 #include <array>
+#include <vector>
 #include <nlohmann/json.hpp>
 using json = nlohmann::json;
 
 #include "fft.hpp"
+
+// The engines, for Groth16::PairingFamily. A file that verifies on one
+// includes its header (alt_bn128.hpp, bls12_381.hpp).
+namespace AltBn128 { class Engine; }
+namespace Bls12381 { class Engine; }
 
 namespace Groth16 {
 
@@ -134,29 +140,60 @@ namespace Groth16 {
         void *pointsH
     );
 
+    // The families of pairing-friendly curves the verifier handles. Their
+    // Miller loops, line placements and final exponentiations differ.
+    struct BnPairing {};
+    struct Bls12Pairing {};
+
+    template <typename Engine>
+    struct PairingFamily;
+
+    template <>
+    struct PairingFamily<AltBn128::Engine> { typedef BnPairing type; };
+
+    template <>
+    struct PairingFamily<Bls12381::Engine> { typedef Bls12Pairing type; };
+
     template <typename Engine>
     class Verifier {
 
         typedef std::vector<typename Engine::Fr::Element> InputsVector;
-        typedef std::array<typename Engine::G1Point, 4> G1PointArray;
-        typedef std::array<typename Engine::G2Point, 4> G2PointArray;
+        typedef typename PairingFamily<Engine>::type Family;
 
         Engine &E;
 
     public:
         Verifier();
 
+        // False also when a proof point is off the curve or outside the
+        // prime-order subgroup.
         bool verify(
             Proof<Engine> &proof,
             InputsVector &inputs,
             VerificationKey<Engine> &key);
 
+        // True when e(g1[0], g2[0]) * ... * e(g1[n-1], g2[n-1]) = 1. Pairs
+        // with a point at infinity contribute 1.
+        bool pairingCheck(
+            std::vector<typename Engine::G1Point> &g1,
+            std::vector<typename Engine::G2Point> &g2);
+
+        // True when the point is on the curve and in the prime-order
+        // subgroup. The point at infinity is.
+        bool isValid(typename Engine::G1PointAffine &p);
+        bool isValid(typename Engine::G2PointAffine &p);
+
     private:
-        bool pairingCheck(G1PointArray& g1, G2PointArray& g2);
+        void initPairing(BnPairing);
+        void initPairing(Bls12Pairing) {}
 
-        typename Engine::F12Element miller(typename Engine::G2Point& b, typename Engine::G1Point& a);
+        typename Engine::F12Element miller(typename Engine::G2Point& b, typename Engine::G1Point& a, BnPairing);
+        typename Engine::F12Element miller(typename Engine::G2Point& b, typename Engine::G1Point& a, Bls12Pairing);
 
-        typename Engine::F12Element finalExponentiation(typename Engine::F12Element& in);
+        typename Engine::F12Element finalExponentiation(typename Engine::F12Element& in, BnPairing);
+        typename Engine::F12Element finalExponentiation(typename Engine::F12Element& in, Bls12Pairing);
+
+        void expByX(typename Engine::F12Element& r, typename Engine::F12Element& a, Bls12Pairing);
 
         void lineFunctionDouble(
             typename Engine::G2Point& r,
@@ -180,9 +217,18 @@ namespace Groth16 {
             typename Engine::F12Element& ret,
             typename Engine::F2Element& a,
             typename Engine::F2Element& b,
-            typename Engine::F2Element& c);
+            typename Engine::F2Element& c,
+            BnPairing);
+
+        void mulLine(
+            typename Engine::F12Element& ret,
+            typename Engine::F2Element& a,
+            typename Engine::F2Element& b,
+            typename Engine::F2Element& c,
+            Bls12Pairing);
 
     private:
+        // BN254 only: Frobenius constants for the Miller loop's final steps.
         typename Engine::F2Element xiToPMinus1Over3;
         typename Engine::F2Element xiToPMinus1Over2;
         typename Engine::F1Element xiToPSquaredMinus1Over3;

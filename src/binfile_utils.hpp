@@ -1,5 +1,6 @@
 #ifndef BINFILE_UTILS_H
 #define BINFILE_UTILS_H
+#include <cstdint>
 #include <string>
 #include <map>
 #include <vector>
