@@ -59,12 +59,12 @@ jobs:
       - name: Build prover Linux x86_64
         run: |
           make host
-          ctest --rerun-failed --output-on-failure
+          ctest --test-dir build_prover --output-on-failure --no-tests=error
 
       - name: Build prover Linux x86_64 noasm
         run: |
           make host_noasm
-          ctest --rerun-failed --output-on-failure
+          ctest --test-dir build_prover_noasm --output-on-failure --no-tests=error
 
       - name: Test rapidsnark
         run: |
@@ -226,7 +226,7 @@ jobs:
       - name: Build prover Linux arm64
         run: |
           make host_arm64
-          ctest --rerun-failed --output-on-failure
+          ctest --test-dir build_prover_arm64 --output-on-failure --no-tests=error
 
       - name: Test rapidsnark
         run: |
@@ -292,7 +292,7 @@ jobs:
           make ios
           make ios_simulator
           make macos_arm64
-          cd build_prover_macos_arm64 && ctest --rerun-failed --output-on-failure
+          ctest --test-dir build_prover_macos_arm64 --output-on-failure --no-tests=error
 
       - name: test rapidsnark
         run: |
@@ -398,7 +398,7 @@ jobs:
         run: |
           if [[ ! -d "depends/gmp/package_macos_x86_64" ]]; then ./build_gmp.sh macos_x86_64; fi
           make macos_x86_64
-          ctest --rerun-failed --output-on-failure
+          ctest --test-dir build_prover_macos_x86_64 --output-on-failure --no-tests=error
 
       - name: test rapidsnark
         run: |
