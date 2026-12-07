@@ -5,7 +5,7 @@ pragma circom 2.0.0;
 // it for random a, b and checks that verifying against [a] instead of [c]
 // fails (wrong_public.json). Compiled with --O0 so all six constraints stay.
 
-template MySillyCircuit() {
+template RepeatedMul() {
     signal input a;
     signal input b;
     signal input c;
@@ -15,4 +15,4 @@ template MySillyCircuit() {
     }
 }
 
-component main {public [c]} = MySillyCircuit();
+component main {public [c]} = RepeatedMul();

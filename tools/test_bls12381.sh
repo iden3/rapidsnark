@@ -113,7 +113,7 @@ node "$ROOT/tools/wtns_patch.js" "$CIRCUITS/snarkjs_multiplier/witness.wtns" "$W
 rejects "$CIRCUITS/snarkjs_multiplier/circuit_final.zkey" "$WORK/bls_as_bn254.wtns" "different wtns curve" \
     "BLS12-381 zkey rejects a BN254 witness"
 
-rejects "$CIRCUITS/snarkjs_multiplier/circuit_final.zkey" "$CIRCUITS/gnark_cubic/witness.wtns" "Invalid witness length" \
+rejects "$CIRCUITS/snarkjs_multiplier/circuit_final.zkey" "$CIRCUITS/cubic/witness.wtns" "Invalid witness length" \
     "BLS12-381 zkey rejects a witness of the wrong length"
 
 echo "BLS12-381 end-to-end: $passed passed, $failed failed"

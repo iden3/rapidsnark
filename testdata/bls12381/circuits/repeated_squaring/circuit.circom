@@ -5,7 +5,7 @@ pragma circom 2.0.0;
 // BLS12-381 included, with good x = 2, y = 2^32 and bad x = 3, y = 2^32
 // (bad_input.json / bad_public.json).
 
-template ReferenceSmall(n) {
+template RepeatedSquaring(n) {
     signal input x;
     signal input y;
 
@@ -18,4 +18,4 @@ template ReferenceSmall(n) {
     y === sq[n-1];
 }
 
-component main {public [y]} = ReferenceSmall(5);
+component main {public [y]} = RepeatedSquaring(5);
