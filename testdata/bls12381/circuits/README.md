@@ -4,7 +4,8 @@ Groth16 test circuits from snarkjs, gnark and arkworks, ported to circom where
 needed and compiled with `circom -p bls12381`. `tools/test_bls12381.sh` proves
 each with rapidsnark and verifies with both snarkjs and rapidsnark;
 `tools/gen_bls12381_testdata.sh` regenerates the keys and witnesses (throwaway
-trusted setup, test use only).
+trusted setup, test use only). The files here were made with snarkjs 0.8.0 and
+circom 2.2.3.
 
 | Directory | Origin | What the origin project checks |
 |---|---|---|
