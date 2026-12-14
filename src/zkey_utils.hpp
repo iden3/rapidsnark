@@ -25,7 +25,6 @@ namespace ZKeyUtils {
         void *vk_alpha1;
         void *vk_beta1;
         void *vk_beta2;
-        void *vk_gamma2;
         void *vk_delta1;
         void *vk_delta2;
 

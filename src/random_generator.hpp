@@ -7,6 +7,8 @@
 
 #else
 
+#include <cstddef>
+#include <cstdint>
 #include <random>
 
 inline void
