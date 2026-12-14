@@ -7,12 +7,18 @@
 # For every circuit:
 #   - the proof verifies, and the public signals match what snarkjs outputs
 #   - changing a public signal, or using wrong_public.json (arkworks), fails
+#   - the same proof written another way (a coordinate plus q, a third
+#     coordinate that is not 1), or with a point at infinity, is rejected, as
+#     snarkjs 0.8.0 does
 #   - a second proof of the same witness differs and also verifies
 #   - bad_witness.wtns (gnark's failing inputs) yields a proof that does not verify
 # And, like snarkjs's own tests, a witness from the wrong curve or of the wrong
-# length is rejected.
+# length is rejected. The BN254 test circuit goes through the same two verifiers.
 #
 # Usage: tools/test_bls12381.sh <prover binary> [snarkjs command]
+#
+# snarkjs must be 0.8.0 or later: earlier versions accept a proof with a
+# coordinate out of range, and rapidsnark's verifier does not.
 set -uo pipefail
 
 PROVER="$1"
@@ -49,6 +55,49 @@ verifies() {   # <vkey> <public> <proof>
         fail "snarkjs (exit $snarkjs) and rapidsnark's verifier ($(cat "$WORK/native_verify.log")) disagree on $3 with $2"
     fi
     return "$snarkjs"
+}
+
+BN254_Q=21888242871839275222246405745257275088696311157297823662689037894645226208583
+BLS12381_Q=4002409555221667393417789825735904156556882819939007885332058136124031650490837864442687629129015664037894272559787
+
+# A proof has one accepted way of being written: affine points, [x, y, 1], with
+# coordinates in [0, q). These are other ways of writing <dir>/proof.json, and
+# the proof with each point replaced by the point at infinity, [0, 1, 0]. All
+# must be rejected.
+rejects_altered_proofs() {   # <name> <vkey> <dir> <q>
+    node -e '
+        const fs = require("fs");
+        const [dir, q] = [process.argv[1], BigInt(process.argv[2])];
+        const plusQ = (v) => (BigInt(v) + q).toString();
+        const variants = {
+            pi_a_x_plus_q: (p) => { p.pi_a[0] = plusQ(p.pi_a[0]); },
+            pi_b_y_plus_q: (p) => { p.pi_b[1][1] = plusQ(p.pi_b[1][1]); },
+            pi_c_y_plus_q: (p) => { p.pi_c[1] = plusQ(p.pi_c[1]); },
+            pi_a_z_2:      (p) => { p.pi_a[2] = "2"; },
+            pi_b_z_1_1:    (p) => { p.pi_b[2] = ["1", "1"]; },
+            pi_b_z_1_neg0: (p) => { p.pi_b[2] = ["1", "-0"]; },
+            pi_c_z_0:      (p) => { p.pi_c[2] = "0"; },
+            pi_a_infinity: (p) => { p.pi_a = ["0", "1", "0"]; },
+            pi_b_infinity: (p) => { p.pi_b = [["0", "0"], ["1", "0"], ["0", "0"]]; },
+            pi_c_infinity: (p) => { p.pi_c = ["0", "1", "0"]; },
+        };
+        for (const [variant, alter] of Object.entries(variants)) {
+            const p = JSON.parse(fs.readFileSync(`${dir}/proof.json`));
+            alter(p);
+            fs.writeFileSync(`${dir}/proof_${variant}.json`, JSON.stringify(p));
+        }' "$3" "$4"
+
+    local before=$failed
+    local variant
+    for variant in pi_a_x_plus_q pi_b_y_plus_q pi_c_y_plus_q pi_a_z_2 pi_b_z_1_1 pi_b_z_1_neg0 pi_c_z_0 \
+                   pi_a_infinity pi_b_infinity pi_c_infinity; do
+        if verifies "$2" "$3/public.json" "$3/proof_$variant.json"; then
+            fail "$1: altered proof ($variant) verifies"
+        fi
+    done
+    if [ "$failed" -eq "$before" ]; then
+        ok "$1: the proof written another way, or with a point at infinity, is rejected"
+    fi
 }
 
 for dir in "$CIRCUITS"/*/; do
@@ -89,6 +138,8 @@ for dir in "$CIRCUITS"/*/; do
             ok "$name: wrong_public.json is rejected"
         fi
     fi
+
+    rejects_altered_proofs "$name" "$vkey" "$out" "$BLS12381_Q"
 
     "$PROVER" "$dir/circuit_final.zkey" "$dir/witness.wtns" "$out/proof2.json" "$out/public2.json"
     if cmp -s "$out/proof.json" "$out/proof2.json"; then
@@ -132,10 +183,25 @@ node "$ROOT/tools/wtns_patch.js" "$ROOT/testdata/witness.wtns" "$WORK/bn254_as_b
 "$PROVER" "$ROOT/testdata/circuit_final.zkey" "$WORK/bn254_as_bls.wtns" \
     "$WORK/x_proof.json" "$WORK/x_public.json" > "$WORK/bn254_probe.log" 2>&1
 if grep -q "USE_BN254=OFF" "$WORK/bn254_probe.log"; then
-    echo "skip - BN254 zkey rejects a BLS12-381 witness: prover built with USE_BN254=OFF"
+    echo "skip - the BN254 checks: prover built with USE_BN254=OFF"
 else
     rejects "$ROOT/testdata/circuit_final.zkey" "$WORK/bn254_as_bls.wtns" "different wtns curve" \
         "BN254 zkey rejects a BLS12-381 witness"
+
+    # The two verifiers must agree on BN254 as well.
+    out="$WORK/bn254"
+    mkdir -p "$out"
+    vkey="$ROOT/testdata/verification_key.json"
+    if ! "$PROVER" "$ROOT/testdata/circuit_final.zkey" "$ROOT/testdata/witness.wtns" "$out/proof.json" "$out/public.json"; then
+        fail "bn254: prover failed"
+    else
+        if verifies "$vkey" "$out/public.json" "$out/proof.json"; then
+            ok "bn254: proof verifies"
+        else
+            fail "bn254: proof does not verify"
+        fi
+        rejects_altered_proofs "bn254" "$vkey" "$out" "$BN254_Q"
+    fi
 fi
 
 node "$ROOT/tools/wtns_patch.js" "$CIRCUITS/snarkjs_multiplier/witness.wtns" "$WORK/bls_as_bn254.wtns" --prime "$BN254_R"

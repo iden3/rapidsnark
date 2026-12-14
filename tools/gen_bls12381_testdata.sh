@@ -13,18 +13,24 @@
 # bad_witness.wtns. For repeated_mul also proof_not_in_subgroup.json and
 # public_not_reduced.json (tools/bls12381_invalid_proof.js).
 #
-# Needs circom (2.x), snarkjs and node on PATH. The trusted setup is a throwaway
-# single-contributor ceremony: fine for tests, never for production keys.
+# Needs circom (2.x) and node on PATH, and snarkjs: the command in SNARKJS, or
+# snarkjs on PATH. The fixtures in the repository were made with
+#
+#   SNARKJS="npx -y snarkjs@0.8.0" tools/gen_bls12381_testdata.sh
+#
+# The trusted setup is a throwaway single-contributor ceremony: fine for tests,
+# never for production keys.
 set -euo pipefail
 
+SNARKJS="${SNARKJS:-snarkjs}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CIRCUITS="$ROOT/testdata/bls12381/circuits"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-snarkjs powersoftau new bls12381 12 "$WORK/pot_0.ptau"
-snarkjs powersoftau contribute "$WORK/pot_0.ptau" "$WORK/pot_1.ptau" --name=test -e="rapidsnark bls12381 test"
-snarkjs powersoftau prepare phase2 "$WORK/pot_1.ptau" "$WORK/pot_final.ptau"
+$SNARKJS powersoftau new bls12381 12 "$WORK/pot_0.ptau"
+$SNARKJS powersoftau contribute "$WORK/pot_0.ptau" "$WORK/pot_1.ptau" --name=test -e="rapidsnark bls12381 test"
+$SNARKJS powersoftau prepare phase2 "$WORK/pot_1.ptau" "$WORK/pot_final.ptau"
 
 for dir in "$CIRCUITS"/*/; do
     name="$(basename "$dir")"
@@ -36,25 +42,25 @@ for dir in "$CIRCUITS"/*/; do
     # shellcheck disable=SC2086
     circom "$dir/circuit.circom" --r1cs --wasm -p bls12381 $flags -o "$out"
 
-    snarkjs groth16 setup "$out/circuit.r1cs" "$WORK/pot_final.ptau" "$out/circuit_0.zkey"
-    snarkjs zkey contribute "$out/circuit_0.zkey" "$dir/circuit_final.zkey" --name=test -e="rapidsnark $name"
-    snarkjs zkey export verificationkey "$dir/circuit_final.zkey" "$dir/verification_key.json"
+    $SNARKJS groth16 setup "$out/circuit.r1cs" "$WORK/pot_final.ptau" "$out/circuit_0.zkey"
+    $SNARKJS zkey contribute "$out/circuit_0.zkey" "$dir/circuit_final.zkey" --name=test -e="rapidsnark $name"
+    $SNARKJS zkey export verificationkey "$dir/circuit_final.zkey" "$dir/verification_key.json"
 
-    snarkjs wtns calculate "$out/circuit_js/circuit.wasm" "$dir/input.json" "$dir/witness.wtns"
-    snarkjs wtns check "$out/circuit.r1cs" "$dir/witness.wtns"
+    $SNARKJS wtns calculate "$out/circuit_js/circuit.wasm" "$dir/input.json" "$dir/witness.wtns"
+    $SNARKJS wtns check "$out/circuit.r1cs" "$dir/witness.wtns"
 
     if [ -f "$dir/bad_input.json" ]; then
-        snarkjs wtns calculate "$out/circuit_js/circuit.wasm" "$dir/bad_input.json" "$out/bad_base.wtns"
+        $SNARKJS wtns calculate "$out/circuit_js/circuit.wasm" "$dir/bad_input.json" "$out/bad_base.wtns"
         node "$ROOT/tools/wtns_patch.js" "$out/bad_base.wtns" "$dir/bad_witness.wtns" --public "$dir/bad_public.json"
-        if snarkjs wtns check "$out/circuit.r1cs" "$dir/bad_witness.wtns"; then
+        if $SNARKJS wtns check "$out/circuit.r1cs" "$dir/bad_witness.wtns"; then
             echo "$name: bad_witness.wtns satisfies the circuit" >&2
             exit 1
         fi
     fi
 
     # snarkjs's proof, which rapidsnark's verifier is tested against.
-    snarkjs groth16 prove "$dir/circuit_final.zkey" "$dir/witness.wtns" "$dir/proof.json" "$dir/public.json"
-    snarkjs groth16 verify "$dir/verification_key.json" "$dir/public.json" "$dir/proof.json"
+    $SNARKJS groth16 prove "$dir/circuit_final.zkey" "$dir/witness.wtns" "$dir/proof.json" "$dir/public.json"
+    $SNARKJS groth16 verify "$dir/verification_key.json" "$dir/public.json" "$dir/proof.json"
 done
 
 node "$ROOT/tools/bls12381_invalid_proof.js" "$CIRCUITS/repeated_mul"
