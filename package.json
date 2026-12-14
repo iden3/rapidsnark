@@ -25,8 +25,5 @@
   "license": "LGPL-3.0",
   "devDependencies": {
     "tasksfile": "^5.1.1"
-  },
-  "dependencies": {
-    "node-fetch": "^2.6.1"
   }
 }

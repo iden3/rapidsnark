@@ -25,43 +25,6 @@ function createFieldSources() {
     } else throw("Unsupported platform");
 }
 
-function buildPistache() {
-    sh("git submodule init && git submodule update");
-    sh("mkdir -p build", {cwd: "depends/pistache"});
-    sh("cmake -G \"Unix Makefiles\" -DCMAKE_BUILD_TYPE=Release ..", {cwd: "depends/pistache/build"});
-    sh("make", {cwd: "depends/pistache/build"});
-}
-
-
-function buildProverServer() {
-    sh("g++" +
-        " -I."+
-        " -I../src"+
-        " -I../depends/pistache/include"+
-        " -I../depends/json/single_include"+
-        " -I../depends/ffiasm/c"+
-        " ../src/main_proofserver.cpp"+
-        " ../src/proverapi.cpp"+
-        " ../src/fullprover.cpp"+
-        " ../src/binfile_utils.cpp"+
-        " ../src/wtns_utils.cpp"+
-        " ../src/zkey_utils.cpp"+
-        " ../src/logger.cpp"+
-        " ../depends/ffiasm/c/misc.cpp"+
-        " ../depends/ffiasm/c/naf.cpp"+
-        " ../depends/ffiasm/c/splitparstr.cpp"+
-        " ../depends/ffiasm/c/alt_bn128.cpp"+
-        " fq.cpp"+
-        " fq.o"+
-        " fr.cpp"+
-        " fr.o"+
-        " -L../depends/pistache/build/src -lpistache"+
-        " -o proverServer"+
-        " -fmax-errors=5 -pthread -std=c++17 -fopenmp -lgmp -lsodium -g -DSANITY_CHECK", {cwd: "build", nopipe: true}
-    );
-}
-
-
 function buildProver() {
     sh("g++" +
         " -I."+
@@ -90,7 +53,5 @@ function buildProver() {
 cli({
     cleanAll,
     createFieldSources,
-    buildPistache,
-    buildProverServer,
     buildProver
 });
