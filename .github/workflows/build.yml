@@ -8,17 +8,19 @@ on:
       - main
   pull_request:
 
-# The jobs attach the binaries to the GitHub release with the workflow's
-# token, which for that must be allowed to write to the repository's contents.
-# The default token of this repository only reads, and "gh release upload" was
-# refused with "HTTP 403: Resource not accessible by integration".
+# The token of a job only reads the repository. The four jobs that attach
+# binaries to a GitHub release ask for more, each in its own "permissions":
+# without it "gh release upload" is refused with "HTTP 403: Resource not
+# accessible by integration".
 permissions:
-  contents: write
+  contents: read
 
 jobs:
 
   build-linux-x86_64:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # to attach the binaries to a release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -268,6 +270,8 @@ jobs:
 
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write  # to attach the binaries to a release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -356,6 +360,8 @@ jobs:
 
   build-apple-arm64:
     runs-on: macos-15
+    permissions:
+      contents: write  # to attach the binaries to a release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -465,6 +471,8 @@ jobs:
 
   build-apple-x86_64:
     runs-on: macos-15-intel
+    permissions:
+      contents: write  # to attach the binaries to a release
     steps:
       - uses: actions/checkout@v4
         with:
