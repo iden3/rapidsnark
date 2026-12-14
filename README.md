@@ -191,28 +191,10 @@ proof when:
 Numbers are read as decimal strings only. Any other text, such as a number in
 hexadecimal or with white space around it, is an error, not a number.
 
-## Compile prover in server mode
+## Server mode
 
-```sh
-npm install
-git submodule update --init --recursive
-npx task buildPistache
-npx task buildProverServer
-```
-
-## Launch prover in server mode
-```sh
-./build/proverServer  <port> <circuit1_zkey> <circuit2_zkey> ... <circuitN_zkey>
-```
-
-For each circuit, compile it with `circom --c` to generate the C++ witness generator. Copy the compiled executable to the `build` folder so the server can generate witnesses and proofs.
-
-See `/tools/request.js` for an example of calling the server endpoints with Node.js.
-
-To test a request, pass an `input.json` as a parameter:
-```sh
-node tools/request.js <input.json> <circuit>
-```
+The HTTP proof server (`proverServer`) was removed after v0.0.8. Its sources
+are in the git history at that tag.
 
 ## Wrappers
 
