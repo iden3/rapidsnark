@@ -282,8 +282,8 @@ if(BUILD_TESTS)
     add_executable(test_keccak256 test_keccak256.cpp keccak256.cpp)
     add_test(NAME keccak256 COMMAND test_keccak256)
 
-    # The PLONK prover gives the proofs snarkjs gives with the same blinding
-    # values, on every curve in the build.
+    # The PLONK and FFLONK provers give the proofs snarkjs gives with the same
+    # blinding values, on every curve in the build.
     add_executable(test_plonk_fflonk_vectors test_plonk_fflonk_vectors.cpp)
     target_link_libraries(test_plonk_fflonk_vectors rapidsnarkStatic)
 
@@ -296,7 +296,7 @@ if(BUILD_TESTS)
         target_link_libraries(test_prover_api OpenMP::OpenMP_CXX)
     endif()
 
-    add_test(NAME plonk_vectors
+    add_test(NAME plonk_fflonk_vectors
             COMMAND test_plonk_fflonk_vectors ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk)
     add_test(NAME prover_api
             COMMAND test_prover_api ${CMAKE_SOURCE_DIR}/testdata)

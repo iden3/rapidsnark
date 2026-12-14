@@ -1,9 +1,10 @@
-// Checks the PLONK prover against snarkjs, on every curve in the build.
+// Checks the PLONK and FFLONK provers against snarkjs, on every curve in the
+// build.
 //
 // The reference is testdata/plonk_fflonk: keys, witnesses and proofs made by
 // snarkjs with known blinding values (see the README there). Given the same
-// values the prover must give the same proof, which covers every commitment,
-// challenge and evaluation. The pieces the prover is made of are checked on
+// values a prover must give the same proof, which covers every commitment,
+// challenge and evaluation. The pieces the provers are made of are checked on
 // their own first: the roots of unity, the transcript, the polynomial
 // operations and the blinding sources.
 //
@@ -33,6 +34,7 @@
 #include "blinding.hpp"
 #include "curve_utils.hpp"
 #include "fft.hpp"
+#include "fflonk.hpp"
 #include "plonk.hpp"
 #include "polynomial.hpp"
 #include "transcript.hpp"
@@ -308,6 +310,19 @@ void testPolynomial(Engine &E, const std::string &curve)
     Polynomial::evaluate(E, v, small.data(), 0, E.fr.set(5));
     check(E.fr.isZero(v), curve + ": evaluate the empty polynomial");
 
+    // A long polynomial is evaluated in chunks, on several threads.
+    for (size_t size : { 4095, 4096, 4097, 50000 }) {
+        Poly longPol = seq.poly(size);
+        FrElement x = seq.next();
+        FrElement expected = E.fr.zero();
+        for (size_t i = size; i > 0; i--) {
+            E.fr.mul(expected, expected, x);
+            E.fr.add(expected, expected, longPol[i - 1]);
+        }
+        Polynomial::evaluate(E, v, longPol.data(), longPol.size(), x);
+        check(E.fr.eq(v, expected), curve + ": evaluate a polynomial of " + std::to_string(size) + " coefficients");
+    }
+
     Poly withZeros({ E.fr.set(1), E.fr.zero(), E.fr.set(3), E.fr.zero(), E.fr.zero() });
     check(Polynomial::degree(E, withZeros) == 2, curve + ": degree");
     check(Polynomial::degree(E, Poly(4, E.fr.zero())) == 0, curve + ": degree of the zero polynomial");
@@ -433,6 +448,73 @@ void testPolynomial(Engine &E, const std::string &curve)
             }
             check(thrown, curve + ": divZh refuses a polynomial with a remainder (coefficient " + std::to_string(at) + ")");
         }
+    }
+
+    // P0(X^3) + X P1(X^3) + X^2 P2(X^3)
+    {
+        Poly p0 = seq.poly(7);
+        Poly p1 = seq.poly(5);
+        Poly p2 = seq.poly(6);
+        Poly combined(21, E.fr.zero());
+        Polynomial::interleave(E, combined, 3, 0, p0.data(), p0.size());
+        Polynomial::interleave(E, combined, 3, 1, p1.data(), p1.size());
+        Polynomial::interleave(E, combined, 3, 2, p2.data(), p2.size());
+
+        FrElement x = seq.next();
+        FrElement x2, x3, e0, e1, e2, expected, got;
+        E.fr.square(x2, x);
+        E.fr.mul(x3, x2, x);
+        Polynomial::evaluate(E, e0, p0.data(), p0.size(), x3);
+        Polynomial::evaluate(E, e1, p1.data(), p1.size(), x3);
+        Polynomial::evaluate(E, e2, p2.data(), p2.size(), x3);
+        E.fr.mul(e1, e1, x);
+        E.fr.mul(e2, e2, x2);
+        E.fr.add(expected, e0, e1);
+        E.fr.add(expected, expected, e2);
+        Polynomial::evaluate(E, got, combined.data(), combined.size(), x);
+        check(E.fr.eq(got, expected), curve + ": interleave");
+
+        bool thrown = false;
+        try {
+            Polynomial::interleave(E, combined, 3, 2, p0.data(), 8);
+        } catch (const std::runtime_error &) {
+            thrown = true;
+        }
+        check(thrown, curve + ": interleave refuses a polynomial that does not fit");
+    }
+
+    // The polynomial through given points
+    for (size_t count : { 1, 2, 4, 6, 8 }) {
+        const std::string name = curve + ": interpolate " + std::to_string(count) + " points";
+        Poly xs = seq.poly(count);
+        Poly ys = seq.poly(count);
+        Poly p = Polynomial::interpolate(E, xs, ys);
+
+        bool through = p.size() == count;
+        for (size_t i = 0; through && i < count; i++) {
+            FrElement value;
+            Polynomial::evaluate(E, value, p.data(), p.size(), xs[i]);
+            through = E.fr.eq(value, ys[i]);
+        }
+        check(through, name);
+
+        // The values of a polynomial of that degree give the polynomial back.
+        Poly original = seq.poly(count);
+        for (size_t i = 0; i < count; i++) {
+            Polynomial::evaluate(E, ys[i], original.data(), original.size(), xs[i]);
+        }
+        check(equal(E, Polynomial::interpolate(E, xs, ys), original), name + " of a polynomial");
+    }
+    {
+        Poly xs({ E.fr.set(1), E.fr.set(2), E.fr.set(1) });
+        Poly ys({ E.fr.set(1), E.fr.set(2), E.fr.set(3) });
+        bool thrown = false;
+        try {
+            Polynomial::interpolate(E, xs, ys);
+        } catch (const std::runtime_error &) {
+            thrown = true;
+        }
+        check(thrown, curve + ": interpolate refuses a repeated point");
     }
 
     // Inverses, zeros included.
@@ -742,6 +824,179 @@ void testPlonk(Engine &E, const std::string &dir, const std::string &curveDir, c
     }
 }
 
+// The challenges of an FFLONK proof of snarkjs, computed from the key, the
+// public signals and the proof alone, as a verifier would.
+template <typename Engine>
+void testFflonkTranscript(Engine &E, const std::string &name, ZKeyUtils::FflonkHeader &header, const json &testCase)
+{
+    typedef typename Engine::FrElement FrElement;
+    typedef typename Engine::G1PointAffine G1PointAffine;
+
+    const json &polynomials = testCase.at("proof").at("polynomials");
+    const json &evaluations = testCase.at("proof").at("evaluations");
+    const json &expected = testCase.at("challenges");
+
+    auto point = [&] (const char *key) {
+        G1PointAffine p;
+        g1FromJson(E, p, polynomials.at(key));
+        return p;
+    };
+    auto scalar = [&] (const json &j) {
+        FrElement s;
+        E.fr.fromString(s, j.get<std::string>());
+        return s;
+    };
+
+    G1PointAffine C1 = point("C1"), C2 = point("C2"), W1 = point("W1");
+
+    Keccak256Transcript<Engine> transcript(E);
+    FrElement beta, gamma, xiSeed, alpha, y;
+
+    transcript.addPolCommitment(*(G1PointAffine *)header.C0);
+    for (const json &pub : testCase.at("publicSignals")) {
+        transcript.addScalar(scalar(pub));
+    }
+    transcript.addPolCommitment(C1);
+    transcript.getChallenge(beta);
+    check(E.fr.toString(beta) == expected.at("beta").get<std::string>(), name + ": transcript gives beta");
+
+    transcript.reset();
+    transcript.addScalar(beta);
+    transcript.getChallenge(gamma);
+    check(E.fr.toString(gamma) == expected.at("gamma").get<std::string>(), name + ": transcript gives gamma");
+
+    transcript.reset();
+    transcript.addScalar(gamma);
+    transcript.addPolCommitment(C2);
+    transcript.getChallenge(xiSeed);
+    check(E.fr.toString(xiSeed) == expected.at("xiSeed").get<std::string>(), name + ": transcript gives xiSeed");
+
+    transcript.reset();
+    transcript.addScalar(xiSeed);
+    for (const char *key : { "ql", "qr", "qm", "qo", "qc", "s1", "s2", "s3", "a", "b", "c", "z", "zw", "t1w", "t2w" }) {
+        transcript.addScalar(scalar(evaluations.at(key)));
+    }
+    transcript.getChallenge(alpha);
+    check(E.fr.toString(alpha) == expected.at("alpha").get<std::string>(), name + ": transcript gives alpha");
+
+    transcript.reset();
+    transcript.addScalar(alpha);
+    transcript.addPolCommitment(W1);
+    transcript.getChallenge(y);
+    check(E.fr.toString(y) == expected.at("y").get<std::string>(), name + ": transcript gives y");
+}
+
+template <typename Engine>
+void testFflonk(Engine &E, const std::string &dir, const std::string &curveDir, const std::string &curveName)
+{
+    typedef typename Engine::FrElement FrElement;
+
+    for (const char *circuit : circuits) {
+        const std::string base = dir + "/" + curveDir + "/" + circuit + "/";
+        const std::string name = curveDir + "/" + circuit + " fflonk";
+
+        const json vectors = readJson(base + "fflonk_vectors.json");
+        check(vectors.at("protocol") == "fflonk" && vectors.at("curve") == curveName,
+              name + ": the vectors are for this protocol and curve");
+
+        BinFileUtils::BinFile zkey(base + "fflonk.zkey", "zkey", 1);
+        check(ZKeyUtils::protocolId(&zkey) == ZKeyUtils::PROTOCOL_FFLONK, name + ": the key says it is FFLONK");
+
+        auto header = ZKeyUtils::loadFflonkHeader(&zkey);
+        Fflonk::Prover<Engine> prover(E, *header, zkey);
+
+        BinFileUtils::BinFile wtns(base + "witness.wtns", "wtns", 2);
+        auto wtnsHeader = WtnsUtils::loadHeader(&wtns);
+        check(wtnsHeader->nVars == prover.witnessSize(), name + ": the witness has the size the key expects");
+        const FrElement *wtnsData = (const FrElement *)wtns.getSectionData(2);
+
+        size_t nCases = 0;
+        for (const json &testCase : vectors.at("cases")) {
+            const std::string caseName = name + ", " + testCase.at("name").get<std::string>() + " blinding";
+            nCases++;
+
+            testFflonkTranscript(E, caseName, *header, testCase);
+
+            FixedBlinding<Engine> blinding(E, testCase.at("blinding").get<std::vector<std::string>>());
+            Fflonk::Challenges<Engine> challenges;
+            auto proof = prover.prove(wtnsData, blinding, &challenges);
+
+            check(blinding.allUsed(), caseName + ": uses as many blinding values as snarkjs");
+
+            const json &expected = testCase.at("challenges");
+            check(E.fr.toString(challenges.beta) == expected.at("beta").get<std::string>(), caseName + ": beta");
+            check(E.fr.toString(challenges.gamma) == expected.at("gamma").get<std::string>(), caseName + ": gamma");
+            check(E.fr.toString(challenges.xiSeed) == expected.at("xiSeed").get<std::string>(), caseName + ": xiSeed");
+            check(E.fr.toString(challenges.alpha) == expected.at("alpha").get<std::string>(), caseName + ": alpha");
+            check(E.fr.toString(challenges.y) == expected.at("y").get<std::string>(), caseName + ": y");
+
+            // Element by element first, to say which one differs. The proof
+            // goes through its text, as it does to reach a file.
+            const std::string text = proof->toJson().dump();
+            const json got = json::parse(text);
+            const json &want = testCase.at("proof");
+            for (const char *group : { "polynomials", "evaluations" }) {
+                for (auto it = want.at(group).begin(); it != want.at(group).end(); ++it) {
+                    check(got.contains(group) && got.at(group).contains(it.key()) && got.at(group).at(it.key()) == it.value(),
+                          caseName + ": " + it.key());
+                }
+            }
+            check(got == want, caseName + ": the proof is snarkjs's");
+
+            // Its members come in the order snarkjs writes them.
+            size_t last = 0;
+            bool ordered = true;
+            for (const char *key : { "\"polynomials\"", "\"C1\"", "\"C2\"", "\"W1\"", "\"W2\"", "\"evaluations\"",
+                                     "\"ql\"", "\"qr\"", "\"qm\"", "\"qo\"", "\"qc\"", "\"s1\"", "\"s2\"", "\"s3\"",
+                                     "\"a\"", "\"b\"", "\"c\"", "\"z\"", "\"zw\"", "\"t1w\"", "\"t2w\"", "\"inv\"",
+                                     "\"protocol\"", "\"curve\"" }) {
+                const size_t at = text.find(key);
+                ordered = ordered && at != std::string::npos && at >= last;
+                last = at;
+            }
+            check(ordered, caseName + ": the members of the proof are in snarkjs's order");
+        }
+        check(nCases == 3, name + ": three blinding sets");
+
+        // Random blinding: a different proof each time.
+        {
+            RandomBlinding<Engine> random(E);
+            const json first = json::parse(prover.prove(wtnsData, random)->toJson().dump());
+            const json second = json::parse(prover.prove(wtnsData, random)->toJson().dump());
+            const json &reference = vectors.at("cases").at(0).at("proof");
+
+            check(first != second, name + ": two proofs of the same witness differ");
+            for (const char *key : { "C1", "C2", "W1", "W2" }) {
+                check(first.at("polynomials").at(key) != second.at("polynomials").at(key)
+                      && first.at("polynomials").at(key) != reference.at("polynomials").at(key),
+                      name + ": " + key + " changes with the blinding");
+            }
+            for (const char *key : { "a", "b", "c", "z", "zw", "t1w", "t2w", "inv" }) {
+                check(first.at("evaluations").at(key) != second.at("evaluations").at(key)
+                      && first.at("evaluations").at(key) != reference.at("evaluations").at(key),
+                      name + ": " + key + " changes with the blinding");
+            }
+        }
+
+        // A witness that does not satisfy the circuit is refused, as snarkjs does.
+        {
+            BinFileUtils::BinFile badWtns(base + "bad_witness.wtns", "wtns", 2);
+            const FrElement *badData = (const FrElement *)badWtns.getSectionData(2);
+            RandomBlinding<Engine> random(E);
+
+            std::string error;
+            try {
+                prover.prove(badData, random);
+            } catch (const std::exception &e) {
+                error = e.what();
+            }
+            check(!error.empty(), name + ": a witness that does not satisfy the circuit is refused");
+            check(error == vectors.at("badWitnessError").get<std::string>(),
+                  name + ": with snarkjs's message (got \"" + error + "\")");
+        }
+    }
+}
+
 template <typename Engine>
 void testCurve(Engine &E, const std::string &dir, const std::string &curveDir, const std::string &curveName,
                const char *w16, const char *w2)
@@ -751,6 +1006,7 @@ void testCurve(Engine &E, const std::string &dir, const std::string &curveDir, c
     testPolynomial(E, curveDir);
     testBlinding(E, curveDir);
     testPlonk(E, dir, curveDir, curveName);
+    testFflonk(E, dir, curveDir, curveName);
 }
 
 } // namespace
