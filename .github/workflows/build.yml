@@ -8,6 +8,13 @@ on:
       - main
   pull_request:
 
+# The jobs attach the binaries to the GitHub release with the workflow's
+# token, which for that must be allowed to write to the repository's contents.
+# The default token of this repository only reads, and "gh release upload" was
+# refused with "HTTP 403: Resource not accessible by integration".
+permissions:
+  contents: write
+
 jobs:
 
   build-linux-x86_64:
