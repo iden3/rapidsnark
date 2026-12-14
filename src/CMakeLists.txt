@@ -253,9 +253,27 @@ if(BUILD_TESTS)
                 COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
                                  ${BLS_CIRCUITS}/repeated_mul/public_not_reduced.json
                                  ${BLS_CIRCUITS}/repeated_mul/proof.json)
+        # A coordinate of pi_a plus q, which is the same point written another way.
+        add_test(NAME bls12_381_verify_rejects_aliased_proof
+                COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
+                                 ${BLS_CIRCUITS}/repeated_mul/public.json
+                                 ${BLS_CIRCUITS}/repeated_mul/proof_aliased.json)
+        # pi_a with a third coordinate that is not 1.
+        add_test(NAME bls12_381_verify_rejects_proof_not_affine
+                COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
+                                 ${BLS_CIRCUITS}/repeated_mul/public.json
+                                 ${BLS_CIRCUITS}/repeated_mul/proof_not_affine.json)
         set_tests_properties(bls12_381_verify_rejects_wrong_public bls12_381_verify_rejects_bad_public
                 bls12_381_verify_rejects_point_outside_subgroup bls12_381_verify_rejects_unreduced_public
+                bls12_381_verify_rejects_aliased_proof bls12_381_verify_rejects_proof_not_affine
                 PROPERTIES PASS_REGULAR_EXPRESSION "Result: Invalid proof")
+        # The public signal after a space, which is not a number.
+        add_test(NAME bls12_381_verify_refuses_public_not_decimal
+                COMMAND verifier ${BLS_CIRCUITS}/repeated_mul/verification_key.json
+                                 ${BLS_CIRCUITS}/repeated_mul/public_not_decimal.json
+                                 ${BLS_CIRCUITS}/repeated_mul/proof.json)
+        set_tests_properties(bls12_381_verify_refuses_public_not_decimal
+                PROPERTIES PASS_REGULAR_EXPRESSION "Error: invalid inputs data")
     endif()
 
     # A curve left out of the build must be refused by name, not mis-proved.

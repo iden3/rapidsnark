@@ -1,12 +1,18 @@
 #!/usr/bin/env node
-// Derives two proofs the verifier must reject from a valid BLS12-381 proof:
+// Derives, from a valid BLS12-381 proof, proofs and public signals the verifier
+// must reject:
 //
 //   proof_not_in_subgroup.json  pi_a + T, with T = (0, 2) a point of order 3
 //                               on y^2 = x^3 + 4. e(T, B) = 1 for B in G2, so
 //                               the pairing check still passes; only the
 //                               subgroup check rejects it.
+//   proof_aliased.json          pi_a with q added to x: the same coordinate
+//                               written out of range, so the same point.
+//   proof_not_affine.json       pi_a with a third coordinate of 2 instead of
+//                               1. A proof point is written [x, y, 1].
 //   public_not_reduced.json     the first public signal plus r, the same field
 //                               element written out of range.
+//   public_not_decimal.json     the first public signal after a space.
 //
 //   node tools/bls12381_invalid_proof.js <circuit dir>
 "use strict";
@@ -42,11 +48,28 @@ if (!dir) {
     process.exit(1);
 }
 
-const proof = JSON.parse(fs.readFileSync(path.join(dir, "proof.json")));
+const readProof = () => JSON.parse(fs.readFileSync(path.join(dir, "proof.json")));
+const write = (name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value, null, 1) + "\n");
+
+let proof = readProof();
 const a = add([BigInt(proof.pi_a[0]), BigInt(proof.pi_a[1])], [0n, 2n]);
 proof.pi_a = [a[0].toString(), a[1].toString(), "1"];
-fs.writeFileSync(path.join(dir, "proof_not_in_subgroup.json"), JSON.stringify(proof, null, 1) + "\n");
+write("proof_not_in_subgroup.json", proof);
 
-const pub = JSON.parse(fs.readFileSync(path.join(dir, "public.json")));
+proof = readProof();
+proof.pi_a[0] = (BigInt(proof.pi_a[0]) + P).toString();
+write("proof_aliased.json", proof);
+
+proof = readProof();
+proof.pi_a[2] = "2";
+write("proof_not_affine.json", proof);
+
+const readPublic = () => JSON.parse(fs.readFileSync(path.join(dir, "public.json")));
+
+let pub = readPublic();
 pub[0] = (BigInt(pub[0]) + R).toString();
-fs.writeFileSync(path.join(dir, "public_not_reduced.json"), JSON.stringify(pub, null, 1) + "\n");
+write("public_not_reduced.json", pub);
+
+pub = readPublic();
+pub[0] = " " + pub[0];
+write("public_not_decimal.json", pub);
