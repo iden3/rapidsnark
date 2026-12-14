@@ -6,7 +6,7 @@
 
 Rapidsnark is a fast zkSnark proof generator written in C++ and Intel/ARM assembly. It generates proofs for circuits created with [circom](https://github.com/iden3/circom) and [snarkjs](https://github.com/iden3/snarkjs).
 
-Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key.
+Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key. Both curves are tested against snarkjs 0.8.0.
 
 ## Dependencies
 
@@ -140,6 +140,32 @@ with:
 ./package/bin/prover <circuit.zkey> <witness.wtns> <proof.json> <public.json>
 ```
 
+## Verifying proof
+
+You can replace the snarkjs command:
+
+```sh
+snarkjs groth16 verify <verification_key.json> <public.json> <proof.json>
+```
+
+with:
+
+```sh
+./package/bin/verifier <verification_key.json> <public.json> <proof.json>
+```
+
+Like snarkjs 0.8.0, the verifier accepts one way of writing a proof, so that a
+valid proof cannot be rewritten into another valid one. It reports an invalid
+proof when:
+
+* a point of the proof is not written `[x, y, 1]` with coordinates below the
+  field modulus (`[0, 1, 0]` is the point at infinity);
+* a point of the proof is off the curve or outside the prime-order subgroup;
+* a public signal is not below the order of the scalar field.
+
+Numbers are read as decimal strings only. Any other text, such as a number in
+hexadecimal or with white space around it, is an error, not a number.
+
 ## Compile prover in server mode
 
 ```sh
@@ -201,6 +227,14 @@ performance, you can run the following command from the build directory:
 
 ```sh
 src/test_public_size ../testdata/circuit_final.zkey 86
+```
+
+`tools/test_bls12381.sh` proves the BLS12-381 test circuits and the BN254 one,
+and checks every proof with both snarkjs and the `verifier` binary, which must
+agree. It needs Node.js and snarkjs 0.8.0 or later:
+
+```sh
+./tools/test_bls12381.sh package/bin/prover "npx -y snarkjs@0.8.0"
 ```
 
 ## Other
