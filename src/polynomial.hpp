@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -37,13 +38,46 @@ namespace Polynomial {
         uint64_t size,
         const typename Engine::FrElement &point)
     {
-        typename Engine::FrElement res = E.fr.zero();
+        typedef typename Engine::FrElement FrElement;
 
-        for (uint64_t i = size; i > 0; i--) {
-            E.fr.mul(res, res, point);
-            E.fr.add(res, res, coef[i - 1]);
+        // Horner's rule over coefficients [begin, end): the value of the
+        // polynomial they make when the first of them is the constant term.
+        auto horner = [&] (uint64_t begin, uint64_t end) {
+            FrElement res = E.fr.zero();
+
+            for (uint64_t i = end; i > begin; i--) {
+                E.fr.mul(res, res, point);
+                E.fr.add(res, res, coef[i - 1]);
+            }
+            return res;
+        };
+
+        // A short polynomial is not worth the threads.
+        if (size < 4096) {
+            E.fr.copy(result, horner(0, size));
+            return;
         }
-        E.fr.copy(result, res);
+
+        // The pool splits the coefficients in chunks. The value is the sum of
+        // the value of each chunk times the power of the point it starts at.
+        std::mutex mutex;
+        FrElement total = E.fr.zero();
+
+        ThreadPool::defaultPool().parallelFor(0, size, [&] (int64_t begin, int64_t end, uint64_t idThread) {
+            FrElement part = horner(begin, end);
+
+            if (begin > 0) {
+                FrElement shift;
+                uint64_t exponent = begin;
+                E.fr.exp(shift, point, (uint8_t *)&exponent, sizeof(exponent));
+                E.fr.mul(part, part, shift);
+            }
+
+            std::lock_guard<std::mutex> lock(mutex);
+            E.fr.add(total, total, part);
+        });
+
+        E.fr.copy(result, total);
     }
 
     // Adds (f0 + f1 X + ...)(X^n - 1), with n the size of the polynomial. It
@@ -247,6 +281,82 @@ namespace Polynomial {
                 E.fr.copy(a[i - 1], inverse);
             }
         });
+    }
+
+    // Writes pol into combined as the term X^j pol(X^k): coefficient i of pol
+    // becomes coefficient i * k + j. With k polynomials, one for each j below
+    // k, this builds P0(X^k) + X P1(X^k) + ... + X^(k-1) P(k-1)(X^k), which is
+    // how FFLONK packs several polynomials into one commitment.
+    template <typename Engine>
+    void interleave(
+        Engine &E,
+        std::vector<typename Engine::FrElement> &combined,
+        uint64_t k,
+        uint64_t j,
+        const typename Engine::FrElement *pol,
+        uint64_t size)
+    {
+        if (j >= k || (size > 0 && (size - 1) * k + j >= combined.size())) {
+            throw std::runtime_error("Polynomial does not fit in the combined polynomial");
+        }
+        ThreadPool::defaultPool().parallelFor(0, size, [&] (int64_t begin, int64_t end, uint64_t idThread) {
+            for (int64_t i = begin; i < end; i++) {
+                E.fr.copy(combined[i * k + j], pol[i]);
+            }
+        });
+    }
+
+    // The polynomial of degree below the number of points that takes the
+    // value ys[i] at xs[i]. It is for a handful of points, all different.
+    template <typename Engine>
+    std::vector<typename Engine::FrElement> interpolate(
+        Engine &E,
+        const std::vector<typename Engine::FrElement> &xs,
+        const std::vector<typename Engine::FrElement> &ys)
+    {
+        typedef typename Engine::FrElement FrElement;
+
+        const size_t count = xs.size();
+        std::vector<FrElement> result(count, E.fr.zero());
+
+        if (ys.size() != count) {
+            throw std::runtime_error("Interpolation needs a value for each point");
+        }
+
+        // Lagrange: the sum of ys[i] N_i(X) / N_i(xs[i]), with N_i the product
+        // of (X - xs[j]) over the other points.
+        for (size_t i = 0; i < count; i++) {
+            std::vector<FrElement> numerator(1, E.fr.one());
+
+            for (size_t j = 0; j < count; j++) {
+                if (j == i) {
+                    continue;
+                }
+                // numerator *= X - xs[j]
+                numerator.push_back(E.fr.zero());
+                for (size_t d = numerator.size() - 1; d > 0; d--) {
+                    FrElement t;
+                    E.fr.mul(t, numerator[d], xs[j]);
+                    E.fr.sub(numerator[d], numerator[d - 1], t);
+                }
+                E.fr.mul(numerator[0], numerator[0], xs[j]);
+                E.fr.neg(numerator[0], numerator[0]);
+            }
+
+            FrElement denominator, factor;
+            evaluate(E, denominator, numerator.data(), numerator.size(), xs[i]);
+            if (E.fr.isZero(denominator)) {
+                throw std::runtime_error("Interpolation points are not all different");
+            }
+            E.fr.div(factor, ys[i], denominator);
+
+            for (size_t d = 0; d < numerator.size(); d++) {
+                FrElement t;
+                E.fr.mul(t, numerator[d], factor);
+                E.fr.add(result[d], result[d], t);
+            }
+        }
+        return result;
     }
 
     // The commitment of the polynomial: the sum of coef[i] * ptau[i].

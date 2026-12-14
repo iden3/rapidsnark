@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# End-to-end tests of PLONK proving on the circuits in testdata/plonk_fflonk,
-# on BN254 and BLS12-381. snarkjs checks every proof.
+# End-to-end tests of PLONK and FFLONK proving on the circuits in
+# testdata/plonk_fflonk, on BN254 and BLS12-381. snarkjs checks every proof.
 #
-# For every curve and circuit:
+# For every protocol, curve and circuit:
 #   - the proof verifies in snarkjs, and the public signals are snarkjs's
 #   - a changed public signal is rejected
 #   - a second proof of the same witness differs and also verifies
@@ -20,7 +20,7 @@ set -uo pipefail
 
 PROVER="$1"
 SNARKJS="${2:-snarkjs}"
-PROTOCOLS="plonk"
+PROTOCOLS="plonk fflonk"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$ROOT/testdata/plonk_fflonk"
 WORK="$(mktemp -d)"
@@ -69,7 +69,7 @@ for curve in bn254 bls12381; do
     "$PROVER" "$DATA/$curve/pub4/$protocol.zkey" "$DATA/$curve/pub4/witness.wtns" \
         "$WORK/probe_proof.json" "$WORK/probe_public.json" > "$WORK/probe.log" 2>&1
     if grep -q "$option=OFF" "$WORK/probe.log"; then
-        echo "skip - $curve: prover built with $option=OFF"
+        echo "skip - $protocol $curve: prover built with $option=OFF"
         continue
     fi
 
@@ -133,5 +133,5 @@ for curve in bn254 bls12381; do
 done
 done
 
-echo "PLONK end-to-end: $passed passed, $failed failed"
+echo "PLONK and FFLONK end-to-end: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

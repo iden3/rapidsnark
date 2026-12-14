@@ -282,8 +282,8 @@ if(BUILD_TESTS)
     add_executable(test_keccak256 test_keccak256.cpp keccak256.cpp)
     add_test(NAME keccak256 COMMAND test_keccak256)
 
-    # The PLONK prover gives the proofs snarkjs gives with the same blinding
-    # values, on every curve in the build.
+    # The PLONK and FFLONK provers give the proofs snarkjs gives with the same
+    # blinding values, on every curve in the build.
     add_executable(test_plonk_fflonk_vectors test_plonk_fflonk_vectors.cpp)
     target_link_libraries(test_plonk_fflonk_vectors rapidsnarkStatic)
 
@@ -296,28 +296,30 @@ if(BUILD_TESTS)
         target_link_libraries(test_prover_api OpenMP::OpenMP_CXX)
     endif()
 
-    add_test(NAME plonk_vectors
+    add_test(NAME plonk_fflonk_vectors
             COMMAND test_plonk_fflonk_vectors ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk)
     add_test(NAME prover_api
             COMMAND test_prover_api ${CMAKE_SOURCE_DIR}/testdata)
 
     # A curve left out of the build must be refused by name, not mis-proved.
-    if(NOT USE_BN254)
-        add_test(NAME bn254_excluded_plonk_prover
-                COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bn254/pub4/plonk.zkey
-                               ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bn254/pub4/witness.wtns
-                               excluded_proof.json excluded_public.json)
-        set_tests_properties(bn254_excluded_plonk_prover
-                PROPERTIES PASS_REGULAR_EXPRESSION "USE_BN254=OFF")
-    endif()
-    if(NOT USE_BLS12_381)
-        add_test(NAME bls12_381_excluded_plonk_prover
-                COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bls12381/pub4/plonk.zkey
-                               ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bls12381/pub4/witness.wtns
-                               excluded_proof.json excluded_public.json)
-        set_tests_properties(bls12_381_excluded_plonk_prover
-                PROPERTIES PASS_REGULAR_EXPRESSION "USE_BLS12_381=OFF")
-    endif()
+    foreach(protocol plonk fflonk)
+        if(NOT USE_BN254)
+            add_test(NAME bn254_excluded_${protocol}_prover
+                    COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bn254/pub4/${protocol}.zkey
+                                   ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bn254/pub4/witness.wtns
+                                   excluded_proof.json excluded_public.json)
+            set_tests_properties(bn254_excluded_${protocol}_prover
+                    PROPERTIES PASS_REGULAR_EXPRESSION "USE_BN254=OFF")
+        endif()
+        if(NOT USE_BLS12_381)
+            add_test(NAME bls12_381_excluded_${protocol}_prover
+                    COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bls12381/pub4/${protocol}.zkey
+                                   ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bls12381/pub4/witness.wtns
+                                   excluded_proof.json excluded_public.json)
+            set_tests_properties(bls12_381_excluded_${protocol}_prover
+                    PROPERTIES PASS_REGULAR_EXPRESSION "USE_BLS12_381=OFF")
+        endif()
+    endforeach()
 
     if(NOT USE_BN254)
         add_test(NAME bn254_excluded_prover

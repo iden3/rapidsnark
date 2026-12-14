@@ -3,8 +3,9 @@
 // protocol is picked from the zkey, the buffer sizes, the error codes, and
 // that a prover made from a zkey file keeps working after it is made.
 //
-// The proofs themselves are checked elsewhere: PLONK against snarkjs's proofs
-// in test_plonk_fflonk_vectors, and with snarkjs in tools/test_plonk.sh.
+// The proofs themselves are checked elsewhere: PLONK and FFLONK against
+// snarkjs's proofs in test_plonk_fflonk_vectors, and with snarkjs in
+// tools/test_plonk_fflonk.sh.
 //
 // Usage: test_prover_api <testdata directory>
 
@@ -362,7 +363,8 @@ void checkZkeyRefused(const std::string &name, const std::vector<char> &zkey, co
           name + ": no public size (\"" + error + "\")");
 }
 
-void testPlonkErrors(const std::string &dir, const std::string &curve, const std::string &otherCurve, const Fixture &f)
+// What a PLONK or FFLONK prover refuses.
+void testErrors(const std::string &dir, const std::string &curve, const std::string &otherCurve, const Fixture &f)
 {
     const std::string base = dir + "/plonk_fflonk/";
 
@@ -385,11 +387,13 @@ void testPlonkErrors(const std::string &dir, const std::string &curve, const std
 
     checkRefused(f.name + ": a file that is not a witness is refused", f, f.zkey, PROVER_ERROR, "Invalid file type");
 
-    // A zkey of a protocol rapidsnark does not prove.
-    std::vector<char> fflonk(f.zkey);
-    writeU32(fflonk, sectionStart(fflonk, 1), 10);
-    checkZkeyRefused(f.name + ": a zkey of another protocol", fflonk, "zkey protocol not supported: fflonk");
+    // A zkey that names the other protocol: its sections are not those the
+    // protocol has.
+    std::vector<char> mislabelled(f.zkey);
+    writeU32(mislabelled, sectionStart(mislabelled, 1), f.protocol == "plonk" ? 10 : 2);
+    checkZkeyRefused(f.name + ": a zkey that names another protocol", mislabelled, "");
 
+    // A zkey of a protocol rapidsnark does not prove.
     std::vector<char> unknown(f.zkey);
     writeU32(unknown, sectionStart(unknown, 1), 77);
     checkZkeyRefused(f.name + ": a zkey of an unknown protocol", unknown, "zkey protocol not supported");
@@ -494,18 +498,20 @@ void testArguments(const Fixture &f)
     groth16_prover_destroy(NULL);
 }
 
-Fixture plonkFixture(const std::string &dir, const std::string &curveDir, const std::string &curve, const std::string &circuit)
+// A PLONK or FFLONK key of testdata/plonk_fflonk, with its witness.
+Fixture snarkjsFixture(const std::string &dir, const std::string &curveDir, const std::string &curve,
+                       const std::string &circuit, const std::string &protocol)
 {
     const std::string base = dir + "/plonk_fflonk/" + curveDir + "/" + circuit + "/";
     Fixture f;
 
-    f.name = curveDir + "/" + circuit + " plonk";
-    f.zkeyPath = base + "plonk.zkey";
+    f.name = curveDir + "/" + circuit + " " + protocol;
+    f.zkeyPath = base + protocol + ".zkey";
     f.zkey = readFile(f.zkeyPath);
     f.wtns = readFile(base + "witness.wtns");
-    f.protocol = "plonk";
+    f.protocol = protocol;
     f.curve = curve;
-    f.publicSignals = readJson(base + "plonk_vectors.json").at("cases").at(0).at("publicSignals");
+    f.publicSignals = readJson(base + protocol + "_vectors.json").at("cases").at(0).at("publicSignals");
     return f;
 }
 
@@ -561,15 +567,17 @@ void testCurve(const std::string &dir, const std::string &curveDir, const std::s
     testAnyProtocol(groth16);
     testGroth16Functions(groth16);
 
-    for (const char *circuit : { "pub0", "pub1", "pub4", "sums" }) {
-        const Fixture plonk = plonkFixture(dir, curveDir, curve, circuit);
-        testAnyProtocol(plonk);
-        testGroth16Functions(plonk);
-    }
+    for (const char *protocol : { "plonk", "fflonk" }) {
+        for (const char *circuit : { "pub0", "pub1", "pub4", "sums" }) {
+            const Fixture f = snarkjsFixture(dir, curveDir, curve, circuit, protocol);
+            testAnyProtocol(f);
+            testGroth16Functions(f);
+        }
 
-    const Fixture plonk = plonkFixture(dir, curveDir, curve, "pub4");
-    testPlonkErrors(dir, curveDir, otherCurveDir, plonk);
-    testArguments(plonk);
+        const Fixture f = snarkjsFixture(dir, curveDir, curve, "pub4", protocol);
+        testErrors(dir, curveDir, otherCurveDir, f);
+        testArguments(f);
+    }
 }
 
 } // namespace
