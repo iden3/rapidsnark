@@ -220,6 +220,45 @@ jobs:
           zip -r rapidsnark-linux-x86_64-noasm-${{ github.ref_name }}.zip rapidsnark-linux-x86_64-noasm-${{ github.ref_name }}
           gh release upload ${{ github.event.release.tag_name }} rapidsnark-linux-x86_64-noasm-${{ github.ref_name }}.zip
 
+  # GCC 15 and later default to C23, which GMP 6.3.0 is not written for, and
+  # their standard headers include fewer of each other. The other Linux jobs
+  # use the GCC of the runner's Ubuntu: this one keeps the build working with a
+  # current GCC.
+  build-linux-x86_64-gcc16:
+    runs-on: ubuntu-24.04
+    container: gcc:16
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: install requirements
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake m4 nasm
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: "recursive"
+
+      - name: Show the compiler
+        run: |
+          gcc --version
+          g++ --version
+          cmake --version
+
+      - name: Build gmp
+        run: ./build_gmp.sh host
+
+      - name: Build prover
+        run: |
+          make host
+          ctest --test-dir build_prover --output-on-failure --no-tests=error
+
+      - name: Build prover without assembly
+        run: |
+          make host_noasm
+          ctest --test-dir build_prover_noasm --output-on-failure --no-tests=error
+
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
     steps:
