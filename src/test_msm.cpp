@@ -198,6 +198,31 @@ void correctness()
         checkG1("n3", bases.data(), scalars.data(), 3);
     }
 
+    // ~10% infinity bases (real zkeys contain them in pointsA/B)
+    {
+        std::vector<G1PointAffine> basesInf(bases);
+
+        for (int i = 0; i < n; i += 10) {
+            G1.copy(basesInf[i], G1.zeroAffine());
+        }
+        fillScalars(scalars.data(), n, DIST_IDEN3);
+        checkG1("infinity", basesInf.data(), scalars.data(), n);
+        fillScalars(scalars.data(), n, DIST_RAND254);
+        checkG1("infinity254", basesInf.data(), scalars.data(), n);
+    }
+
+    // tiny base pool: many equal points land in the same bucket, forcing
+    // the doubling/cancellation paths of the batch-affine accumulator
+    {
+        std::vector<G1PointAffine> basesDup(n);
+
+        fillBases(G1, basesDup.data(), n, 4);
+        fillScalars(scalars.data(), n, DIST_RAND254);
+        checkG1("dup4-rand", basesDup.data(), scalars.data(), n);
+        fillScalars(scalars.data(), n, DIST_U64);
+        checkG1("dup4-u64", basesDup.data(), scalars.data(), n);
+    }
+
     // n=1 against plain scalar mul
     {
         G1Point res, ref;
