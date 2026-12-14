@@ -28,7 +28,7 @@ int main(int argc, char **argv)
         unsigned long long       proofSize = 0;
         char                     errorMsg[1024];
 
-        // The protocol (Groth16 or PLONK) and the curve are read from the zkey.
+        // The protocol (Groth16, PLONK or FFLONK) and the curve are read from the zkey.
         int error = rapidsnark_public_size_for_zkey_buf(
                      zkeyFile.dataBuffer(),
                      zkeyFile.dataSize(),

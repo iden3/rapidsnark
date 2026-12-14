@@ -15,8 +15,8 @@ extern "C" {
  * There are two sets of functions.
  *
  * The rapidsnark_* functions, at the end of this file, take a zkey of any
- * protocol rapidsnark proves, Groth16 or PLONK, and pick the prover from the
- * zkey. The command line prover uses them.
+ * protocol rapidsnark proves, Groth16, PLONK or FFLONK, and pick the prover
+ * from the zkey. The command line prover uses them.
  *
  * The groth16_* functions take Groth16 zkeys only and refuse any other.
  *
@@ -166,12 +166,13 @@ groth16_prover_zkey_file(
     unsigned long long   error_msg_maxsize);
 
 /*
- * Functions for a zkey of any protocol: Groth16 or PLONK. The protocol and
- * the curve are read from the zkey.
+ * Functions for a zkey of any protocol: Groth16, PLONK or FFLONK. The
+ * protocol and the curve are read from the zkey.
  *
  * The proof is the JSON that snarkjs writes for the protocol, and verifies
- * with snarkjs. With PLONK a witness that does not satisfy the circuit is an
- * error (PROVER_ERROR), where Groth16 gives a proof that does not verify.
+ * with snarkjs. With PLONK and FFLONK a witness that does not satisfy the
+ * circuit is an error (PROVER_ERROR), where Groth16 gives a proof that does
+ * not verify.
  */
 
 /**
@@ -200,7 +201,7 @@ rapidsnark_public_size_for_zkey_file(
 /**
  * Calculates the buffer size for a proof as a JSON string, and writes it to
  * proof_size. It depends on the protocol and the curve of the zkey: a PLONK
- * proof is larger than the size groth16_proof_size gives.
+ * or FFLONK proof is larger than the size groth16_proof_size gives.
  *
  * @return error code:
  *         PROVER_OK - in case of success
@@ -269,8 +270,8 @@ rapidsnark_prover_create_zkey_file(
  *         PROVER_ERROR_SHORT_BUFFER - buffers too small for generated proof/public signals,
  *                                      proof_size and public_size are updated with required sizes
  *         PROVER_INVALID_WITNESS_LENGTH - witness length doesn't match circuit
- *         PROVER_ERROR - other error, see error_msg. With PLONK this includes a witness
- *                        that does not satisfy the circuit.
+ *         PROVER_ERROR - other error, see error_msg. With PLONK and FFLONK this includes
+ *                        a witness that does not satisfy the circuit.
  */
 int
 rapidsnark_prover_prove(

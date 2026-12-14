@@ -13,6 +13,7 @@
 #include "prover.h"
 #include "groth16.hpp"
 #include "plonk.hpp"
+#include "fflonk.hpp"
 #include "blinding.hpp"
 #include "zkey_utils.hpp"
 #include "wtns_utils.hpp"
@@ -82,6 +83,17 @@ PlonkProofBufferMinSize(unsigned long long qDigits, unsigned long long rDigits)
     return 9 * point + 6 * scalar + 64;
 }
 
+// Large enough for an FFLONK proof: four points of G1 and sixteen scalars.
+static unsigned long long
+FflonkProofBufferMinSize(unsigned long long qDigits, unsigned long long rDigits)
+{
+    const unsigned long long point  = 2 * (qDigits + 3) + 20;   // "C1":["x","y","1"],
+    const unsigned long long scalar = rDigits + 16;             // "t1w":"x",
+
+    // The rest: "polynomials", "evaluations", "protocol" and "curve".
+    return 4 * point + 16 * scalar + 128;
+}
+
 // Public signals are scalar field elements: at most 77 decimal digits on
 // both BN254 and BLS12-381.
 static unsigned long long
@@ -143,22 +155,10 @@ struct ZkeyInfo {
     unsigned long long rDigits;
 };
 
-static const char *
-ProtocolName(u_int32_t protocol)
-{
-    switch (protocol) {
-    case ZKeyUtils::PROTOCOL_GROTH16: return "groth16";
-    case ZKeyUtils::PROTOCOL_PLONK:   return "plonk";
-    case ZKeyUtils::PROTOCOL_FFLONK:  return "fflonk";
-    }
-    return "unknown";
-}
-
 [[noreturn]] static void
 ThrowProtocolNotSupported(u_int32_t protocol)
 {
-    throw std::invalid_argument(std::string("zkey protocol not supported: ") + ProtocolName(protocol)
-                                + " (" + std::to_string(protocol) + ")");
+    throw std::invalid_argument("zkey protocol not supported: " + std::to_string(protocol));
 }
 
 static ZkeyInfo
@@ -187,6 +187,14 @@ ReadZkeyInfo(BinFileUtils::BinFile &zkey)
         info.rDigits = mpz_sizeinbase(header->rPrime, 10);
         break;
     }
+    case ZKeyUtils::PROTOCOL_FFLONK: {
+        auto header = ZKeyUtils::loadFflonkHeader(&zkey);
+        CurveOfPrimes(header->qPrime, header->rPrime);
+        info.nPublic = header->nPublic;
+        info.qDigits = mpz_sizeinbase(header->qPrime, 10);
+        info.rDigits = mpz_sizeinbase(header->rPrime, 10);
+        break;
+    }
     default:
         ThrowProtocolNotSupported(info.protocol);
     }
@@ -199,6 +207,9 @@ ProofBufferMinSize(const ZkeyInfo &info)
 {
     if (info.protocol == ZKeyUtils::PROTOCOL_PLONK) {
         return PlonkProofBufferMinSize(info.qDigits, info.rDigits);
+    }
+    if (info.protocol == ZKeyUtils::PROTOCOL_FFLONK) {
+        return FflonkProofBufferMinSize(info.qDigits, info.rDigits);
     }
     return ProofBufferMinSize();
 }
@@ -355,6 +366,47 @@ public:
     }
 };
 
+template <typename Engine>
+class FflonkProverForCurve : public ProverHandle
+{
+    std::unique_ptr<BinFileUtils::BinFile> zkey;
+    std::unique_ptr<ZKeyUtils::FflonkHeader> zkeyHeader;
+    std::unique_ptr<Fflonk::Prover<Engine>> prover;
+
+public:
+    FflonkProverForCurve(std::unique_ptr<BinFileUtils::BinFile>   zkeyFile,
+                         std::unique_ptr<ZKeyUtils::FflonkHeader> header)
+
+        : zkey(std::move(zkeyFile)),
+          zkeyHeader(std::move(header)),
+          prover(new Fflonk::Prover<Engine>(Engine::engine, *zkeyHeader, *zkey))
+    {
+    }
+
+    void prove(const void         *wtns_buffer,
+               unsigned long long  wtns_size,
+               std::string        &stringProof,
+               std::string        &stringPublic) override
+    {
+        BinFileUtils::BinFile wtns(wtns_buffer, wtns_size, "wtns", 2);
+        auto *wtnsData = WitnessData<Engine>(wtns, prover->witnessSize(), zkeyHeader->rPrime);
+
+        RandomBlinding<Engine> blinding(Engine::engine);
+        std::unique_ptr<Fflonk::Proof<Engine>> proof;
+
+        // As in PLONK, a witness that does not satisfy the circuit stops the
+        // prover.
+        try {
+            proof = prover->prove(wtnsData, blinding);
+        } catch (const std::runtime_error &e) {
+            throw std::runtime_error(std::string("The witness does not satisfy the circuit: ") + e.what());
+        }
+
+        stringProof = proof->toJson().dump();
+        stringPublic = BuildPublicString<Engine>(wtnsData, zkeyHeader->nPublic);
+    }
+};
+
 // The prover of a protocol, for the curve of the zkey.
 template <template <typename> class ProverForCurve, typename Header>
 static ProverHandle *
@@ -394,6 +446,12 @@ ProverHandle::create(std::unique_ptr<BinFileUtils::BinFile> zkey, Accept accept)
         std::unique_ptr<ZKeyUtils::PlonkHeader> header = ZKeyUtils::loadPlonkHeader(zkey.get());
 
         return CreateForCurve<PlonkProverForCurve, ZKeyUtils::PlonkHeader>(std::move(zkey), std::move(header));
+    }
+
+    if (protocol == ZKeyUtils::PROTOCOL_FFLONK) {
+        std::unique_ptr<ZKeyUtils::FflonkHeader> header = ZKeyUtils::loadFflonkHeader(zkey.get());
+
+        return CreateForCurve<FflonkProverForCurve, ZKeyUtils::FflonkHeader>(std::move(zkey), std::move(header));
     }
 
     ThrowProtocolNotSupported(protocol);
