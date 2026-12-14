@@ -102,7 +102,7 @@ jobs:
           ./tools/test_bls12381.sh package_noasm/bin/prover "npx -y snarkjs@0.8.0"
 
       # snarkjs verifies every proof.
-      - name: Test PLONK proving
+      - name: Test PLONK and FFLONK proving
         run: |
           ./tools/test_plonk_fflonk.sh package/bin/prover "npx -y snarkjs@0.8.0"
           ./tools/test_plonk_fflonk.sh package_noasm/bin/prover "npx -y snarkjs@0.8.0"
@@ -270,7 +270,7 @@ jobs:
       - name: Test BLS12-381 proving
         run: ./tools/test_bls12381.sh package_arm64/bin/prover "npx -y snarkjs@0.8.0"
 
-      - name: Test PLONK proving
+      - name: Test PLONK and FFLONK proving
         run: ./tools/test_plonk_fflonk.sh package_arm64/bin/prover "npx -y snarkjs@0.8.0"
 
       # Mobile builds may leave a curve out with USE_BN254=OFF or USE_BLS12_381=OFF.
@@ -354,7 +354,7 @@ jobs:
       - name: Test BLS12-381 proving
         run: ./tools/test_bls12381.sh package_macos_arm64/bin/prover "npx -y snarkjs@0.8.0"
 
-      - name: Test PLONK proving
+      - name: Test PLONK and FFLONK proving
         run: ./tools/test_plonk_fflonk.sh package_macos_arm64/bin/prover "npx -y snarkjs@0.8.0"
 
       - name: upload macOS arm64 dev artifacts
@@ -463,7 +463,7 @@ jobs:
       - name: Test BLS12-381 proving
         run: ./tools/test_bls12381.sh package_macos_x86_64/bin/prover "npx -y snarkjs@0.8.0"
 
-      - name: Test PLONK proving
+      - name: Test PLONK and FFLONK proving
         run: ./tools/test_plonk_fflonk.sh package_macos_x86_64/bin/prover "npx -y snarkjs@0.8.0"
 
       - name: upload macOS x86_64 dev artifacts
