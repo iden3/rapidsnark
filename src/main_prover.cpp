@@ -28,7 +28,8 @@ int main(int argc, char **argv)
         unsigned long long       proofSize = 0;
         char                     errorMsg[1024];
 
-        int error = groth16_public_size_for_zkey_buf(
+        // The protocol (Groth16, PLONK or FFLONK) and the curve are read from the zkey.
+        int error = rapidsnark_public_size_for_zkey_buf(
                      zkeyFile.dataBuffer(),
                      zkeyFile.dataSize(),
                      &publicSize,
@@ -39,12 +40,21 @@ int main(int argc, char **argv)
             throw std::runtime_error(errorMsg);
         }
 
-        groth16_proof_size(&proofSize);
+        error = rapidsnark_proof_size_for_zkey_buf(
+                     zkeyFile.dataBuffer(),
+                     zkeyFile.dataSize(),
+                     &proofSize,
+                     errorMsg,
+                     sizeof(errorMsg));
+
+        if (error != PROVER_OK) {
+            throw std::runtime_error(errorMsg);
+        }
 
         publicBuffer.resize(publicSize);
         proofBuffer.resize(proofSize);
 
-        error = groth16_prover(
+        error = rapidsnark_prove(
                    zkeyFile.dataBuffer(),
                    zkeyFile.dataSize(),
                    wtnsFile.dataBuffer(),
