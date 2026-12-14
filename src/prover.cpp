@@ -123,7 +123,8 @@ template <typename Engine>
 static std::string
 BuildPublicString(typename Engine::FrElement *wtnsData, uint32_t nPublic)
 {
-    json jsonPublic;
+    // An empty list when there are no public signals, as snarkjs writes.
+    json jsonPublic = json::array();
     typename Engine::FrElement aux;
     for (u_int32_t i=1; i<= nPublic; i++) {
         Engine::engine.fr.toMontgomery(aux, wtnsData[i]);
