@@ -5,6 +5,11 @@ set -e
 NPROC=8
 fetch_cmd=$( (type wget > /dev/null 2>&1 && echo "wget --tries=1 --timeout=30 --connect-timeout=10") || echo "curl -L -O --connect-timeout 10 --max-time 120 --retry 0" )
 
+# With "set -e" a command that fails stops the script, except in a list of
+# commands joined with "&&": there only the last one counts. The builds below
+# run their steps one per line for that reason, so that a configure or a make
+# that fails is not followed by a script that ends well.
+
 usage()
 {
     echo "USAGE: $0 <target>"
@@ -130,8 +135,8 @@ build_aarch64()
     mkdir "$BUILD_DIR"
     cd "$BUILD_DIR"
 
-    ../configure CC="$(linux_cc $TARGET)" --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft &&
-    make -j${NPROC} &&
+    ../configure CC="$(linux_cc $TARGET)" --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft
+    make -j${NPROC}
     make install
 
     cd ..
@@ -157,8 +162,8 @@ build_host()
     # artifacts of GMP that were built on one GitHub CI server, we would get a
     # crash on another server that does not support instructions from the
     # original builder.
-    ../configure CC="$(linux_cc)" --prefix="$PACKAGE_DIR" --with-pic --disable-fft --enable-fat &&
-    make -j${NPROC} &&
+    ../configure CC="$(linux_cc)" --prefix="$PACKAGE_DIR" --with-pic --disable-fft --enable-fat
+    make -j${NPROC}
     make install
 
     cd ..
@@ -178,8 +183,8 @@ build_host_noasm()
     mkdir "$BUILD_DIR"
     cd "$BUILD_DIR"
 
-    ../configure CC="$(linux_cc)" --prefix="$PACKAGE_DIR" --with-pic --disable-fft --disable-assembly &&
-    make -j${NPROC} &&
+    ../configure CC="$(linux_cc)" --prefix="$PACKAGE_DIR" --with-pic --disable-fft --disable-assembly
+    make -j${NPROC}
     make install
 
     cd ..
@@ -227,8 +232,8 @@ build_android()
     mkdir "$BUILD_DIR"
     cd "$BUILD_DIR"
 
-    ../configure --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft &&
-    make -j${NPROC} &&
+    ../configure --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft
+    make -j${NPROC}
     make install
 
     cd ..
@@ -276,8 +281,8 @@ build_android_x86_64()
     mkdir "$BUILD_DIR"
     cd "$BUILD_DIR"
 
-    ../configure --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft &&
-    make -j${NPROC} &&
+    ../configure --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft
+    make -j${NPROC}
     make install
 
     cd ..
@@ -317,8 +322,8 @@ build_ios()
     mkdir "$BUILD_DIR"
     cd "$BUILD_DIR"
 
-    ../configure --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft --disable-assembly &&
-    make -j${NPROC} &&
+    ../configure --host $TARGET --prefix="$PACKAGE_DIR" --with-pic --disable-fft --disable-assembly
+    make -j${NPROC}
     make install
 
     cd ..
@@ -359,8 +364,8 @@ build_ios_simulator()
 					 CC="$(xcrun --sdk iphonesimulator --find clang)" \
 					 CFLAGS="-O3 -isysroot $(xcrun --sdk iphonesimulator --show-sdk-path) ${ARCH_FLAGS} -fvisibility=hidden -mios-simulator-version-min=8.0" \
 					 LDFLAGS="" \
-					 --host ${ARCH}-apple-darwin --disable-assembly --enable-static --disable-shared --with-pic &&
-			make -j${NPROC} &&
+					 --host ${ARCH}-apple-darwin --disable-assembly --enable-static --disable-shared --with-pic
+			make -j${NPROC}
 			make install
 		
 		cd ..
@@ -400,8 +405,8 @@ build_macos_arch()
          CPP_FOR_BUILD="$(xcrun --sdk macosx --find clang) -E" \
          CFLAGS="-O3 -isysroot $(xcrun --sdk macosx --show-sdk-path) ${ARCH_FLAGS} -fvisibility=hidden -mmacos-version-min=14.0" \
          LDFLAGS="" \
-         --host "${ARCH}-apple-darwin" --enable-static --disable-shared --with-pic &&
-    make -j${NPROC} &&
+         --host "${ARCH}-apple-darwin" --enable-static --disable-shared --with-pic
+    make -j${NPROC}
     make install
   cd ..
 }
