@@ -75,6 +75,8 @@ package*
 
 build/fq_asm.o
 build/fr_asm.o
+build/bls12381fq_asm.o
+build/bls12381fr_asm.o
 
 .idea/
 .vscode/

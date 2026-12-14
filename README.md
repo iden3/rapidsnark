@@ -6,6 +6,8 @@
 
 Rapidsnark is a fast zkSnark proof generator written in C++ and Intel/ARM assembly. It generates proofs for circuits created with [circom](https://github.com/iden3/circom) and [snarkjs](https://github.com/iden3/snarkjs).
 
+Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key. Both curves are tested against snarkjs 0.8.0.
+
 ## Dependencies
 
 Install gcc, cmake, libsodium, and gmp (development libraries).
@@ -99,9 +101,28 @@ make ios_simulator
 
 Files that you need to copy to your XCode project to link against Rapidsnark:
 * build_prover_ios_simulator/src/Debug-iphonesimulator/librapidsnark.a
-* build_prover_ios_simulator/src/Debug-iphonesimulator/libfq.a
-* build_prover_ios_simulator/src/Debug-iphonesimulator/libfr.a
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libfq.a (BN254)
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libfr.a (BN254)
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libbls12381fq.a (BLS12-381)
+* build_prover_ios_simulator/src/Debug-iphonesimulator/libbls12381fr.a (BLS12-381)
 * depends/gmp/package_iphone_simulator/lib/libgmp.a
+
+## Leaving a curve out of the build
+
+Both curves are built by default. A build that needs only one, such as a
+mobile app, can leave the other out with the CMake options `USE_BN254=OFF` or
+`USE_BLS12_381=OFF`. The Makefile targets take them in `EXTRA_CMAKE_ARGS`:
+
+```sh
+make android EXTRA_CMAKE_ARGS=-DUSE_BLS12_381=OFF   # BN254 only
+make ios EXTRA_CMAKE_ARGS=-DUSE_BN254=OFF           # BLS12-381 only
+```
+
+The build then has no code or field libraries for that curve (`libfq`/`libfr`
+for BN254, `libbls12381fq`/`libbls12381fr` for BLS12-381), and the prover and
+verifier refuse its zkeys and verification keys with an error that names the
+option. On x86_64 Linux, leaving BLS12-381 out makes the stripped
+`librapidsnark.so` 35% smaller and `prover` 39% smaller.
 
 ## Building proof
 
@@ -118,6 +139,32 @@ with:
 ```sh
 ./package/bin/prover <circuit.zkey> <witness.wtns> <proof.json> <public.json>
 ```
+
+## Verifying proof
+
+You can replace the snarkjs command:
+
+```sh
+snarkjs groth16 verify <verification_key.json> <public.json> <proof.json>
+```
+
+with:
+
+```sh
+./package/bin/verifier <verification_key.json> <public.json> <proof.json>
+```
+
+Like snarkjs 0.8.0, the verifier accepts one way of writing a proof, so that a
+valid proof cannot be rewritten into another valid one. It reports an invalid
+proof when:
+
+* a point of the proof is not written `[x, y, 1]` with coordinates below the
+  field modulus (`[0, 1, 0]` is the point at infinity);
+* a point of the proof is off the curve or outside the prime-order subgroup;
+* a public signal is not below the order of the scalar field.
+
+Numbers are read as decimal strings only. Any other text, such as a number in
+hexadecimal or with white space around it, is an error, not a number.
 
 ## Compile prover in server mode
 
@@ -180,6 +227,14 @@ performance, you can run the following command from the build directory:
 
 ```sh
 src/test_public_size ../testdata/circuit_final.zkey 86
+```
+
+`tools/test_bls12381.sh` proves the BLS12-381 test circuits and the BN254 one,
+and checks every proof with both snarkjs and the `verifier` binary, which must
+agree. It needs Node.js and snarkjs 0.8.0 or later:
+
+```sh
+./tools/test_bls12381.sh package/bin/prover "npx -y snarkjs@0.8.0"
 ```
 
 ## Other

@@ -40,7 +40,8 @@ groth16_public_size_for_zkey_file(
     unsigned long long   error_msg_maxsize);
 
 /**
- * Returns buffer size to output proof as json string
+ * Returns buffer size to output proof as json string.
+ * The size fits a proof on any supported curve (BN254 and BLS12-381).
  */
 void
 groth16_proof_size(

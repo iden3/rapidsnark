@@ -9,7 +9,9 @@ function createFieldSources() {
     sh("npm install", {cwd: "depends/ffiasm"});
     sh("node ../depends/ffiasm/src/buildzqfield.js -q 21888242871839275222246405745257275088696311157297823662689037894645226208583 -n Fq", {cwd: "build"});
     sh("node ../depends/ffiasm/src/buildzqfield.js -q 21888242871839275222246405745257275088548364400416034343698204186575808495617 -n Fr", {cwd: "build"});
-    
+    sh("node ../depends/ffiasm/src/buildzqfield.js -q 4002409555221667393417789825735904156556882819939007885332058136124031650490837864442687629129015664037894272559787 -n Bls12381Fq", {cwd: "build"});
+    sh("node ../depends/ffiasm/src/buildzqfield.js -q 52435875175126190479447740508185965837690552500527637822603658699938581184513 -n Bls12381Fr", {cwd: "build"});
+
     if (process.platform === "darwin") {
         sh("nasm -fmacho64 --prefix _ fq.asm", {cwd: "build"});
     }  else if (process.platform === "linux") {
