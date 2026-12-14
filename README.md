@@ -6,7 +6,9 @@
 
 Rapidsnark is a fast zkSnark proof generator written in C++ and Intel/ARM assembly. It generates proofs for circuits created with [circom](https://github.com/iden3/circom) and [snarkjs](https://github.com/iden3/snarkjs).
 
-Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key. Both curves are tested against snarkjs 0.8.0.
+Supported proof systems: Groth16 and PLONK. The prover picks the proof system from the zkey, so the command is the same for both. The `verifier` binary and `groth16_verify` verify Groth16 proofs only; verify PLONK proofs with snarkjs.
+
+Supported curves: BN254 (`bn128` in snarkjs) and BLS12-381 (`bls12381`, circom `-p bls12381`). The prover picks the curve from the zkey; a build can leave either curve out (see [Leaving a curve out of the build](#leaving-a-curve-out-of-the-build)). The `verifier` binary and `groth16_verify` verify both, picking the curve from the verification key. Both proof systems and both curves are tested against snarkjs 0.8.0.
 
 ## Dependencies
 
@@ -128,10 +130,11 @@ option. On x86_64 Linux, leaving BLS12-381 out makes the stripped
 
 After compilation, the prover is available in the build directory.
 
-You can replace the snarkjs command:
+You can replace the snarkjs commands:
 
 ```sh
 snarkjs groth16 prove <circuit.zkey> <witness.wtns> <proof.json> <public.json>
+snarkjs plonk prove <circuit.zkey> <witness.wtns> <proof.json> <public.json>
 ```
 
 with:
@@ -140,7 +143,29 @@ with:
 ./package/bin/prover <circuit.zkey> <witness.wtns> <proof.json> <public.json>
 ```
 
+The prover reads the proof system and the curve from the zkey: a zkey made by
+`snarkjs groth16 setup` gives a Groth16 proof, and one made by
+`snarkjs plonk setup` gives a PLONK proof. The proof and the public signals
+are written as snarkjs writes them.
+
+With PLONK, a witness that does not satisfy the circuit is an error, and no
+proof is written. With Groth16 the prover writes a proof that does not verify.
+
+### Using the library
+
+`prover.h` has two sets of functions:
+
+* `rapidsnark_prove`, `rapidsnark_prover_create`, `rapidsnark_prover_prove`
+  and the rest of the `rapidsnark_*` functions take a zkey of either proof
+  system. The size of the proof buffer depends on the proof system and the
+  curve: get it from `rapidsnark_proof_size_for_zkey_buf`.
+* The `groth16_*` functions take Groth16 zkeys only, as before, and refuse any
+  other.
+
 ## Verifying proof
+
+The verifier is for Groth16 proofs. Verify a PLONK proof with
+`snarkjs plonk verify <verification_key.json> <public.json> <proof.json>`.
 
 You can replace the snarkjs command:
 
@@ -218,6 +243,17 @@ agree. It needs Node.js and snarkjs 0.8.0 or later:
 ```sh
 ./tools/test_bls12381.sh package/bin/prover "npx -y snarkjs@0.8.0"
 ```
+
+`tools/test_plonk_fflonk.sh` does the same for PLONK on both curves, with
+snarkjs as the verifier:
+
+```sh
+./tools/test_plonk_fflonk.sh package/bin/prover "npx -y snarkjs@0.8.0"
+```
+
+The PLONK prover is also compared with snarkjs without running it: `ctest`
+gives the prover the blinding values of proofs that snarkjs made, and requires
+the same proofs (see `testdata/plonk_fflonk/README.md`).
 
 ## Other
 

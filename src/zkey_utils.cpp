@@ -1,4 +1,5 @@
 #include <stdexcept>
+#include <string>
 
 #include "zkey_utils.hpp"
 
@@ -48,6 +49,111 @@ std::unique_ptr<Header> loadHeader(BinFileUtils::BinFile *f) {
     f->endReadSection();
 
     h->nCoefs = f->getSectionSize(4) / (12 + h->n8r);
+
+    return h;
+}
+
+u_int32_t protocolId(BinFileUtils::BinFile *f) {
+    f->startReadSection(1);
+    const u_int32_t protocol = f->readU32LE();
+    f->endReadSection();
+
+    return protocol;
+}
+
+PlonkHeader::PlonkHeader() {
+    mpz_init(qPrime);
+    mpz_init(rPrime);
+}
+
+PlonkHeader::~PlonkHeader() {
+    mpz_clear(qPrime);
+    mpz_clear(rPrime);
+}
+
+// Checks that a section holds a number of elements of a size. The product is
+// not computed: with numbers taken from a file it could overflow.
+static void checkSectionSize(BinFileUtils::BinFile *f, u_int32_t section, u_int64_t count, u_int64_t elementSize) {
+    const u_int64_t size = f->getSectionSize(section);
+
+    if (size % elementSize != 0 || size / elementSize != count) {
+        throw std::invalid_argument("Invalid zkey file: section " + std::to_string(section)
+                                    + " has " + std::to_string(size) + " bytes, expected "
+                                    + std::to_string(count) + " elements of "
+                                    + std::to_string(elementSize) + " bytes");
+    }
+}
+
+std::unique_ptr<PlonkHeader> loadPlonkHeader(BinFileUtils::BinFile *f) {
+
+    std::unique_ptr<PlonkHeader> h(new PlonkHeader());
+
+    if (protocolId(f) != PROTOCOL_PLONK) {
+        throw std::invalid_argument( "zkey file is not plonk" );
+    }
+
+    f->startReadSection(2);
+
+    h->n8q = f->readU32LE();
+    mpz_import(h->qPrime, h->n8q, -1, 1, -1, 0, f->read(h->n8q));
+
+    h->n8r = f->readU32LE();
+    mpz_import(h->rPrime, h->n8r , -1, 1, -1, 0, f->read(h->n8r));
+
+    h->nVars = f->readU32LE();
+    h->nPublic = f->readU32LE();
+    h->domainSize = f->readU32LE();
+    h->nAdditions = f->readU32LE();
+    h->nConstraints = f->readU32LE();
+
+    h->k1 = f->read(h->n8r);
+    h->k2 = f->read(h->n8r);
+
+    h->Qm = f->read(h->n8q*2);
+    h->Ql = f->read(h->n8q*2);
+    h->Qr = f->read(h->n8q*2);
+    h->Qo = f->read(h->n8q*2);
+    h->Qc = f->read(h->n8q*2);
+    h->S1 = f->read(h->n8q*2);
+    h->S2 = f->read(h->n8q*2);
+    h->S3 = f->read(h->n8q*2);
+    h->X_2 = f->read(h->n8q*4);
+
+    f->endReadSection();
+
+    const u_int64_t n = h->domainSize;
+
+    // snarkjs makes no domain below 8 points, and the prover relies on it:
+    // the quotient has 3n + 6 coefficients and is computed over 4n points.
+    if (n < 8 || (n & (n - 1)) != 0) {
+        throw std::invalid_argument("Invalid zkey file: the domain size is not a power of two of 8 or more");
+    }
+    if (h->nConstraints > n || h->nPublic > h->nConstraints || h->nAdditions > h->nVars) {
+        throw std::invalid_argument("Invalid zkey file: inconsistent header");
+    }
+    if (h->n8r == 0 || h->n8q == 0) {
+        throw std::invalid_argument("Invalid zkey file: inconsistent header");
+    }
+
+    const u_int64_t sFr = h->n8r;
+    const u_int64_t sG1 = 2 * (u_int64_t)h->n8q;
+    const u_int64_t nLagrange = h->nPublic > 0 ? h->nPublic : 1;
+
+    // A polynomial is its n coefficients and its 4n values on the extended domain.
+    const u_int64_t sPolynomial = 5 * n * sFr;
+
+    checkSectionSize(f, PLONK_ADDITIONS_SECTION, h->nAdditions, 8 + 2 * sFr);
+    checkSectionSize(f, PLONK_A_MAP_SECTION, h->nConstraints, 4);
+    checkSectionSize(f, PLONK_B_MAP_SECTION, h->nConstraints, 4);
+    checkSectionSize(f, PLONK_C_MAP_SECTION, h->nConstraints, 4);
+    checkSectionSize(f, PLONK_QM_SECTION, 1, sPolynomial);
+    checkSectionSize(f, PLONK_QL_SECTION, 1, sPolynomial);
+    checkSectionSize(f, PLONK_QR_SECTION, 1, sPolynomial);
+    checkSectionSize(f, PLONK_QO_SECTION, 1, sPolynomial);
+    checkSectionSize(f, PLONK_QC_SECTION, 1, sPolynomial);
+    checkSectionSize(f, PLONK_SIGMA_SECTION, 3, sPolynomial);
+    checkSectionSize(f, PLONK_LAGRANGE_SECTION, nLagrange, sPolynomial);
+    checkSectionSize(f, PLONK_PTAU_SECTION, n + 6, sG1);
 
     return h;
 }
