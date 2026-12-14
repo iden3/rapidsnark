@@ -287,14 +287,38 @@ if(BUILD_TESTS)
     add_executable(test_plonk_fflonk_vectors test_plonk_fflonk_vectors.cpp)
     target_link_libraries(test_plonk_fflonk_vectors rapidsnarkStatic)
 
+    # The library functions for a zkey of any protocol, next to the Groth16 ones.
+    add_executable(test_prover_api test_prover_api.cpp)
+    target_link_libraries(test_prover_api rapidsnarkStatic)
+
     if(OpenMP_CXX_FOUND AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(test_plonk_fflonk_vectors OpenMP::OpenMP_CXX)
+        target_link_libraries(test_prover_api OpenMP::OpenMP_CXX)
     endif()
 
     add_test(NAME plonk_vectors
             COMMAND test_plonk_fflonk_vectors ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk)
+    add_test(NAME prover_api
+            COMMAND test_prover_api ${CMAKE_SOURCE_DIR}/testdata)
 
     # A curve left out of the build must be refused by name, not mis-proved.
+    if(NOT USE_BN254)
+        add_test(NAME bn254_excluded_plonk_prover
+                COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bn254/pub4/plonk.zkey
+                               ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bn254/pub4/witness.wtns
+                               excluded_proof.json excluded_public.json)
+        set_tests_properties(bn254_excluded_plonk_prover
+                PROPERTIES PASS_REGULAR_EXPRESSION "USE_BN254=OFF")
+    endif()
+    if(NOT USE_BLS12_381)
+        add_test(NAME bls12_381_excluded_plonk_prover
+                COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bls12381/pub4/plonk.zkey
+                               ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk/bls12381/pub4/witness.wtns
+                               excluded_proof.json excluded_public.json)
+        set_tests_properties(bls12_381_excluded_plonk_prover
+                PROPERTIES PASS_REGULAR_EXPRESSION "USE_BLS12_381=OFF")
+    endif()
+
     if(NOT USE_BN254)
         add_test(NAME bn254_excluded_prover
                 COMMAND prover ${CMAKE_SOURCE_DIR}/testdata/circuit_final.zkey

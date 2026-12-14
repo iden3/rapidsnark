@@ -12,6 +12,8 @@
 #include <nlohmann/json.hpp>
 #include "prover.h"
 #include "groth16.hpp"
+#include "plonk.hpp"
+#include "blinding.hpp"
 #include "zkey_utils.hpp"
 #include "wtns_utils.hpp"
 #include "binfile_utils.hpp"
@@ -59,12 +61,25 @@ CopyErrorFmt(
     va_end(args);
 }
 
-// Large enough for a proof on any supported curve. The longest proof JSON is
-// 712 bytes on BN254 and 1016 bytes on BLS12-381 (null terminator included).
+// Large enough for a Groth16 proof on any supported curve. The longest proof
+// JSON is 712 bytes on BN254 and 1016 bytes on BLS12-381 (null terminator
+// included).
 static unsigned long long
 ProofBufferMinSize()
 {
     return 1120;
+}
+
+// Large enough for a PLONK proof: nine points of G1 and six scalars, in
+// decimal, with their names, and the names of the protocol and the curve.
+// The arguments are the most decimal digits an element of each field takes.
+static unsigned long long
+PlonkProofBufferMinSize(unsigned long long qDigits, unsigned long long rDigits)
+{
+    const unsigned long long point  = 2 * (qDigits + 3) + 20;   // "Wxiw":["x","y","1"],
+    const unsigned long long scalar = rDigits + 16;             // "eval_zw":"x",
+
+    return 9 * point + 6 * scalar + 64;
 }
 
 // Public signals are scalar field elements: at most 77 decimal digits on
@@ -107,11 +122,12 @@ PrimeEquals(mpz_srcptr prime, const char *decimal)
     return equal;
 }
 
+// The curve of a zkey, from the two primes in its header.
 static CurveId
-CurveOfZkey(const ZKeyUtils::Header &header)
+CurveOfPrimes(mpz_srcptr qPrime, mpz_srcptr rPrime)
 {
     for (const auto &curve : KnownCurves) {
-        if (PrimeEquals(header.qPrime, curve.q) && PrimeEquals(header.rPrime, curve.r)) {
+        if (PrimeEquals(qPrime, curve.q) && PrimeEquals(rPrime, curve.r)) {
             return curve.id;
         }
     }
@@ -119,9 +135,77 @@ CurveOfZkey(const ZKeyUtils::Header &header)
     throw std::invalid_argument("zkey curve not supported");
 }
 
+// What the size functions need to know of a zkey, whatever its protocol.
+struct ZkeyInfo {
+    u_int32_t          protocol;
+    u_int32_t          nPublic;
+    unsigned long long qDigits;
+    unsigned long long rDigits;
+};
+
+static const char *
+ProtocolName(u_int32_t protocol)
+{
+    switch (protocol) {
+    case ZKeyUtils::PROTOCOL_GROTH16: return "groth16";
+    case ZKeyUtils::PROTOCOL_PLONK:   return "plonk";
+    case ZKeyUtils::PROTOCOL_FFLONK:  return "fflonk";
+    }
+    return "unknown";
+}
+
+[[noreturn]] static void
+ThrowProtocolNotSupported(u_int32_t protocol)
+{
+    throw std::invalid_argument(std::string("zkey protocol not supported: ") + ProtocolName(protocol)
+                                + " (" + std::to_string(protocol) + ")");
+}
+
+static ZkeyInfo
+ReadZkeyInfo(BinFileUtils::BinFile &zkey)
+{
+    ZkeyInfo info;
+
+    info.protocol = ZKeyUtils::protocolId(&zkey);
+
+    // A zkey on an unknown curve is refused here as well. mpz_sizeinbase
+    // gives the number of digits or one more.
+    switch (info.protocol) {
+    case ZKeyUtils::PROTOCOL_GROTH16: {
+        auto header = ZKeyUtils::loadHeader(&zkey);
+        CurveOfPrimes(header->qPrime, header->rPrime);
+        info.nPublic = header->nPublic;
+        info.qDigits = mpz_sizeinbase(header->qPrime, 10);
+        info.rDigits = mpz_sizeinbase(header->rPrime, 10);
+        break;
+    }
+    case ZKeyUtils::PROTOCOL_PLONK: {
+        auto header = ZKeyUtils::loadPlonkHeader(&zkey);
+        CurveOfPrimes(header->qPrime, header->rPrime);
+        info.nPublic = header->nPublic;
+        info.qDigits = mpz_sizeinbase(header->qPrime, 10);
+        info.rDigits = mpz_sizeinbase(header->rPrime, 10);
+        break;
+    }
+    default:
+        ThrowProtocolNotSupported(info.protocol);
+    }
+
+    return info;
+}
+
+static unsigned long long
+ProofBufferMinSize(const ZkeyInfo &info)
+{
+    if (info.protocol == ZKeyUtils::PROTOCOL_PLONK) {
+        return PlonkProofBufferMinSize(info.qDigits, info.rDigits);
+    }
+    return ProofBufferMinSize();
+}
+
 template <typename Engine>
 static std::string
-BuildPublicString(typename Engine::FrElement *wtnsData, uint32_t nPublic)
+BuildPublicString(const typename Engine::FrElement *wtnsData, uint32_t nPublic)
 {
     // An empty list when there are no public signals, as snarkjs writes.
     json jsonPublic = json::array();
@@ -134,11 +218,16 @@ BuildPublicString(typename Engine::FrElement *wtnsData, uint32_t nPublic)
     return jsonPublic.dump();
 }
 
-// Curve-independent handle behind the void* the C API hands out.
-class Groth16Prover
+// Which zkeys a function of the C API takes: the groth16_* functions take
+// Groth16 zkeys only, as they always did.
+enum class Accept { Groth16Only, AnyProtocol };
+
+// Handle behind the void* the C API hands out, whatever the protocol and the
+// curve of its zkey.
+class ProverHandle
 {
 public:
-    virtual ~Groth16Prover() {}
+    virtual ~ProverHandle() {}
 
     virtual void prove(const void         *wtns_buffer,
                        unsigned long long  wtns_size,
@@ -147,11 +236,37 @@ public:
 
     // The prover reads from the zkey for as long as it lives, and takes the
     // file with it so that it lives as long.
-    static Groth16Prover *create(std::unique_ptr<BinFileUtils::BinFile> zkey);
+    static ProverHandle *create(std::unique_ptr<BinFileUtils::BinFile> zkey, Accept accept);
 };
 
+// The witness of a proof: checked against the zkey, and not in Montgomery form.
 template <typename Engine>
-class Groth16ProverForCurve : public Groth16Prover
+static const typename Engine::FrElement *
+WitnessData(BinFileUtils::BinFile &wtns, u_int32_t nWitness, mpz_srcptr rPrime)
+{
+    auto wtnsHeader = WtnsUtils::loadHeader(&wtns);
+
+    if (nWitness != wtnsHeader->nVars) {
+        throw InvalidWitnessLengthException("Invalid witness length. Circuit: "
+                                    + std::to_string(nWitness)
+                                    + ", witness: "
+                                    + std::to_string(wtnsHeader->nVars));
+    }
+
+    if (mpz_cmp(wtnsHeader->prime, rPrime) != 0) {
+        throw std::invalid_argument("different wtns curve");
+    }
+
+    if (wtns.getSectionSize(2) != (u_int64_t)nWitness * wtnsHeader->n8) {
+        throw std::invalid_argument("Invalid witness file: it does not hold "
+                                    + std::to_string(nWitness) + " values");
+    }
+
+    return (const typename Engine::FrElement *)wtns.getSectionData(2);
+}
+
+template <typename Engine>
+class Groth16ProverForCurve : public ProverHandle
 {
     std::unique_ptr<BinFileUtils::BinFile> zkey;
     std::unique_ptr<ZKeyUtils::Header> zkeyHeader;
@@ -189,43 +304,72 @@ public:
                std::string        &stringPublic) override
     {
         BinFileUtils::BinFile wtns(wtns_buffer, wtns_size, "wtns", 2);
-        auto wtnsHeader = WtnsUtils::loadHeader(&wtns);
+        auto *wtnsData = WitnessData<Engine>(wtns, zkeyHeader->nVars, zkeyHeader->rPrime);
 
-        if (zkeyHeader->nVars != wtnsHeader->nVars) {
-            throw InvalidWitnessLengthException("Invalid witness length. Circuit: "
-                                        + std::to_string(zkeyHeader->nVars)
-                                        + ", witness: "
-                                        + std::to_string(wtnsHeader->nVars));
-        }
-
-        if (mpz_cmp(wtnsHeader->prime, zkeyHeader->rPrime) != 0) {
-            throw std::invalid_argument("different wtns curve");
-        }
-
-        auto *wtnsData = (typename Engine::FrElement *)wtns.getSectionData(2);
-
-        auto proof = prover->prove(wtnsData);
+        // The prover does not write to the witness.
+        auto proof = prover->prove(const_cast<typename Engine::FrElement *>(wtnsData));
 
         stringProof = proof->toJson().dump();
         stringPublic = BuildPublicString<Engine>(wtnsData, zkeyHeader->nPublic);
     }
 };
 
-Groth16Prover *
-Groth16Prover::create(std::unique_ptr<BinFileUtils::BinFile> zkey)
+template <typename Engine>
+class PlonkProverForCurve : public ProverHandle
 {
-    std::unique_ptr<ZKeyUtils::Header> header = ZKeyUtils::loadHeader(zkey.get());
+    std::unique_ptr<BinFileUtils::BinFile> zkey;
+    std::unique_ptr<ZKeyUtils::PlonkHeader> zkeyHeader;
+    std::unique_ptr<Plonk::Prover<Engine>> prover;
 
-    switch (CurveOfZkey(*header)) {
+public:
+    PlonkProverForCurve(std::unique_ptr<BinFileUtils::BinFile>  zkeyFile,
+                        std::unique_ptr<ZKeyUtils::PlonkHeader> header)
+
+        : zkey(std::move(zkeyFile)),
+          zkeyHeader(std::move(header)),
+          prover(new Plonk::Prover<Engine>(Engine::engine, *zkeyHeader, *zkey))
+    {
+    }
+
+    void prove(const void         *wtns_buffer,
+               unsigned long long  wtns_size,
+               std::string        &stringProof,
+               std::string        &stringPublic) override
+    {
+        BinFileUtils::BinFile wtns(wtns_buffer, wtns_size, "wtns", 2);
+        auto *wtnsData = WitnessData<Engine>(wtns, prover->witnessSize(), zkeyHeader->rPrime);
+
+        RandomBlinding<Engine> blinding(Engine::engine);
+        std::unique_ptr<Plonk::Proof<Engine>> proof;
+
+        // Unlike in Groth16, a witness that does not satisfy the circuit
+        // stops the prover: there is no proof to give.
+        try {
+            proof = prover->prove(wtnsData, blinding);
+        } catch (const std::runtime_error &e) {
+            throw std::runtime_error(std::string("The witness does not satisfy the circuit: ") + e.what());
+        }
+
+        stringProof = proof->toJson().dump();
+        stringPublic = BuildPublicString<Engine>(wtnsData, zkeyHeader->nPublic);
+    }
+};
+
+// The prover of a protocol, for the curve of the zkey.
+template <template <typename> class ProverForCurve, typename Header>
+static ProverHandle *
+CreateForCurve(std::unique_ptr<BinFileUtils::BinFile> zkey, std::unique_ptr<Header> header)
+{
+    switch (CurveOfPrimes(header->qPrime, header->rPrime)) {
     case CurveId::Bn254:
 #ifndef RAPIDSNARK_NO_BN254
-        return new Groth16ProverForCurve<AltBn128::Engine>(std::move(zkey), std::move(header));
+        return new ProverForCurve<AltBn128::Engine>(std::move(zkey), std::move(header));
 #else
         throw std::invalid_argument("zkey curve BN254 is not supported: rapidsnark was built with USE_BN254=OFF");
 #endif
     case CurveId::Bls12381:
 #ifndef RAPIDSNARK_NO_BLS12_381
-        return new Groth16ProverForCurve<Bls12381::Engine>(std::move(zkey), std::move(header));
+        return new ProverForCurve<Bls12381::Engine>(std::move(zkey), std::move(header));
 #else
         throw std::invalid_argument("zkey curve BLS12-381 is not supported: rapidsnark was built with USE_BLS12_381=OFF");
 #endif
@@ -234,22 +378,49 @@ Groth16Prover::create(std::unique_ptr<BinFileUtils::BinFile> zkey)
     throw std::invalid_argument("zkey curve not supported");
 }
 
-int
-groth16_public_size_for_zkey_buf(
-    const void          *zkey_buffer,
-    unsigned long long   zkey_size,
-    unsigned long long  *public_size,
-    char                *error_msg,
-    unsigned long long   error_msg_maxsize)
+ProverHandle *
+ProverHandle::create(std::unique_ptr<BinFileUtils::BinFile> zkey, Accept accept)
+{
+    const u_int32_t protocol = ZKeyUtils::protocolId(zkey.get());
+
+    if (protocol == ZKeyUtils::PROTOCOL_GROTH16 || accept == Accept::Groth16Only) {
+        // Refuses any other protocol.
+        std::unique_ptr<ZKeyUtils::Header> header = ZKeyUtils::loadHeader(zkey.get());
+
+        return CreateForCurve<Groth16ProverForCurve, ZKeyUtils::Header>(std::move(zkey), std::move(header));
+    }
+
+    if (protocol == ZKeyUtils::PROTOCOL_PLONK) {
+        std::unique_ptr<ZKeyUtils::PlonkHeader> header = ZKeyUtils::loadPlonkHeader(zkey.get());
+
+        return CreateForCurve<PlonkProverForCurve, ZKeyUtils::PlonkHeader>(std::move(zkey), std::move(header));
+    }
+
+    ThrowProtocolNotSupported(protocol);
+}
+
+// The functions of the C API come in two sets that differ in the zkeys they
+// take: groth16_* for Groth16 only, rapidsnark_* for any protocol. Both are
+// thin wrappers of the functions below.
+
+template <typename Body>
+static int
+Guarded(char *error_msg, unsigned long long error_msg_maxsize, Body body)
 {
     try {
-        BinFileUtils::BinFile zkey(zkey_buffer, zkey_size, "zkey", 1);
-        auto zkeyHeader = ZKeyUtils::loadHeader(&zkey);
+        body();
 
-        *public_size = PublicBufferMinSize(zkeyHeader->nPublic);
+    } catch (InvalidWitnessLengthException& e) {
+        CopyError(error_msg, error_msg_maxsize, e);
+        return PROVER_INVALID_WITNESS_LENGTH;
 
     } catch (std::exception& e) {
         CopyError(error_msg, error_msg_maxsize, e);
+        return PROVER_ERROR;
+
+    } catch (std::exception *e) {
+        CopyError(error_msg, error_msg_maxsize, *e);
+        delete e;
         return PROVER_ERROR;
 
     } catch (...) {
@@ -260,47 +431,16 @@ groth16_public_size_for_zkey_buf(
     return PROVER_OK;
 }
 
-int
-groth16_public_size_for_zkey_file(
-    const char          *zkey_fname,
-    unsigned long long  *public_size,
-    char                *error_msg,
-    unsigned long long   error_msg_maxsize)
-{
-    try {
-        auto zkey = BinFileUtils::openExisting(zkey_fname, "zkey", 1);
-        auto zkeyHeader = ZKeyUtils::loadHeader(zkey.get());
-
-        *public_size = PublicBufferMinSize(zkeyHeader->nPublic);
-
-    } catch (std::exception& e) {
-        CopyError(error_msg, error_msg_maxsize, e);
-        return PROVER_ERROR;
-
-    } catch (...) {
-        CopyErrorFmt(error_msg, error_msg_maxsize, "unknown error");
-        return PROVER_ERROR;
-    }
-
-    return PROVER_OK;
-}
-
-void
-groth16_proof_size(
-    unsigned long long *proof_size)
-{
-    *proof_size = ProofBufferMinSize();
-}
-
-int
-groth16_prover_create(
+static int
+ProverCreate(
     void                **prover_object,
     const void          *zkey_buffer,
     unsigned long long   zkey_size,
+    Accept               accept,
     char                *error_msg,
     unsigned long long   error_msg_maxsize)
 {
-    try {
+    return Guarded(error_msg, error_msg_maxsize, [&] {
         if (prover_object == NULL) {
             throw std::invalid_argument("Null prover object");
         }
@@ -312,67 +452,36 @@ groth16_prover_create(
         std::unique_ptr<BinFileUtils::BinFile> zkey(
             new BinFileUtils::BinFile(zkey_buffer, zkey_size, "zkey", 1));
 
-        *prover_object = Groth16Prover::create(std::move(zkey));
-
-    } catch (std::exception& e) {
-        CopyError(error_msg, error_msg_maxsize, e);
-        return PROVER_ERROR;
-
-    } catch (std::exception *e) {
-        CopyError(error_msg, error_msg_maxsize, *e);
-        delete e;
-        return PROVER_ERROR;
-
-    } catch (...) {
-        CopyErrorFmt(error_msg, error_msg_maxsize, "unknown error");
-        return PROVER_ERROR;
-    }
-
-    return PROVER_OK;
+        *prover_object = ProverHandle::create(std::move(zkey), accept);
+    });
 }
 
-int
-groth16_prover_create_zkey_file(
+static int
+ProverCreateZkeyFile(
     void                **prover_object,
     const char          *zkey_file_path,
+    Accept               accept,
     char                *error_msg,
     unsigned long long   error_msg_maxsize)
 {
-    try {
+    return Guarded(error_msg, error_msg_maxsize, [&] {
         if (zkey_file_path == NULL) {
             throw std::invalid_argument("Null zkey file path");
         }
 
-        // The file stays mapped for as long as the prover lives. Mapped only
-        // for the length of this call, as it was, the prover was left reading
-        // memory that was no longer there.
+        // The file stays mapped for as long as the prover lives.
         auto zkey = BinFileUtils::openExisting(zkey_file_path, "zkey", 1);
 
         if (prover_object == NULL) {
             throw std::invalid_argument("Null prover object");
         }
 
-        *prover_object = Groth16Prover::create(std::move(zkey));
-
-    } catch (std::exception& e) {
-        CopyError(error_msg, error_msg_maxsize, e);
-        return PROVER_ERROR;
-
-    } catch (std::exception *e) {
-        CopyError(error_msg, error_msg_maxsize, *e);
-        delete e;
-        return PROVER_ERROR;
-
-    } catch (...) {
-        CopyErrorFmt(error_msg, error_msg_maxsize, "unknown error");
-        return PROVER_ERROR;
-    }
-
-    return PROVER_OK;
+        *prover_object = ProverHandle::create(std::move(zkey), accept);
+    });
 }
 
-int
-groth16_prover_prove(
+static int
+ProverProve(
     void                *prover_object,
     const void          *wtns_buffer,
     unsigned long long   wtns_size,
@@ -413,30 +522,17 @@ groth16_prover_prove(
         return PROVER_ERROR;
     }
 
-    auto prover = static_cast<Groth16Prover*>(prover_object);
+    auto prover = static_cast<ProverHandle*>(prover_object);
 
     std::string stringProof;
     std::string stringPublic;
 
-    try {
+    const int error = Guarded(error_msg, error_msg_maxsize, [&] {
         prover->prove(wtns_buffer, wtns_size, stringProof, stringPublic);
+    });
 
-    } catch(InvalidWitnessLengthException& e) {
-        CopyError(error_msg, error_msg_maxsize, e);
-        return PROVER_INVALID_WITNESS_LENGTH;
-
-    } catch (std::exception& e) {
-        CopyError(error_msg, error_msg_maxsize, e);
-        return PROVER_ERROR;
-
-    } catch (std::exception *e) {
-        CopyError(error_msg, error_msg_maxsize, *e);
-        delete e;
-        return PROVER_ERROR;
-
-    } catch (...) {
-        CopyErrorFmt(error_msg, error_msg_maxsize, "unknown error");
-        return PROVER_ERROR;
+    if (error != PROVER_OK) {
+        return error;
     }
 
     // Check for overflow before adding 1 for null terminator
@@ -471,20 +567,20 @@ groth16_prover_prove(
     return PROVER_OK;
 }
 
-void
-groth16_prover_destroy(void *prover_object)
+static void
+ProverDestroy(void *prover_object)
 {
     if (prover_object != NULL) {
-        Groth16Prover *prover = static_cast<Groth16Prover*>(prover_object);
-
-        delete prover;
+        delete static_cast<ProverHandle*>(prover_object);
     }
 }
 
-int
-groth16_prover(
+// Creates a prover, makes one proof and destroys the prover.
+static int
+ProveOnce(
     const void          *zkey_buffer,
     unsigned long long   zkey_size,
+    Accept               accept,
     const void          *wtns_buffer,
     unsigned long long   wtns_size,
     char                *proof_buffer,
@@ -496,10 +592,11 @@ groth16_prover(
 {
     void *prover = NULL;
 
-    int error = groth16_prover_create(
+    int error = ProverCreate(
                     &prover,
                     zkey_buffer,
                     zkey_size,
+                    accept,
                     error_msg,
                     error_msg_maxsize);
 
@@ -507,7 +604,7 @@ groth16_prover(
         return error;
     }
 
-    error = groth16_prover_prove(
+    error = ProverProve(
                     prover,
                     wtns_buffer,
                     wtns_size,
@@ -518,14 +615,15 @@ groth16_prover(
                     error_msg,
                     error_msg_maxsize);
 
-    groth16_prover_destroy(prover);
+    ProverDestroy(prover);
 
     return error;
 }
 
-int
-groth16_prover_zkey_file(
+static int
+ProveOnceZkeyFile(
     const char          *zkey_file_path,
+    Accept               accept,
     const void          *wtns_buffer,
     unsigned long long   wtns_size,
     char                *proof_buffer,
@@ -545,9 +643,10 @@ groth16_prover_zkey_file(
         return PROVER_ERROR;
     }
 
-    return groth16_prover(
+    return ProveOnce(
             fileLoader.dataBuffer(),
             fileLoader.dataSize(),
+            accept,
             wtns_buffer,
             wtns_size,
             proof_buffer,
@@ -556,4 +655,268 @@ groth16_prover_zkey_file(
             public_size,
             error_msg,
             error_msg_maxsize);
+}
+
+//
+// Groth16 only
+//
+
+int
+groth16_public_size_for_zkey_buf(
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return Guarded(error_msg, error_msg_maxsize, [&] {
+        BinFileUtils::BinFile zkey(zkey_buffer, zkey_size, "zkey", 1);
+        auto zkeyHeader = ZKeyUtils::loadHeader(&zkey);
+
+        *public_size = PublicBufferMinSize(zkeyHeader->nPublic);
+    });
+}
+
+int
+groth16_public_size_for_zkey_file(
+    const char          *zkey_fname,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return Guarded(error_msg, error_msg_maxsize, [&] {
+        auto zkey = BinFileUtils::openExisting(zkey_fname, "zkey", 1);
+        auto zkeyHeader = ZKeyUtils::loadHeader(zkey.get());
+
+        *public_size = PublicBufferMinSize(zkeyHeader->nPublic);
+    });
+}
+
+void
+groth16_proof_size(
+    unsigned long long *proof_size)
+{
+    *proof_size = ProofBufferMinSize();
+}
+
+int
+groth16_prover_create(
+    void                **prover_object,
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProverCreate(prover_object, zkey_buffer, zkey_size, Accept::Groth16Only,
+                        error_msg, error_msg_maxsize);
+}
+
+int
+groth16_prover_create_zkey_file(
+    void                **prover_object,
+    const char          *zkey_file_path,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProverCreateZkeyFile(prover_object, zkey_file_path, Accept::Groth16Only,
+                                error_msg, error_msg_maxsize);
+}
+
+int
+groth16_prover_prove(
+    void                *prover_object,
+    const void          *wtns_buffer,
+    unsigned long long   wtns_size,
+    char                *proof_buffer,
+    unsigned long long  *proof_size,
+    char                *public_buffer,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProverProve(prover_object, wtns_buffer, wtns_size, proof_buffer, proof_size,
+                       public_buffer, public_size, error_msg, error_msg_maxsize);
+}
+
+void
+groth16_prover_destroy(void *prover_object)
+{
+    ProverDestroy(prover_object);
+}
+
+int
+groth16_prover(
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    const void          *wtns_buffer,
+    unsigned long long   wtns_size,
+    char                *proof_buffer,
+    unsigned long long  *proof_size,
+    char                *public_buffer,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProveOnce(zkey_buffer, zkey_size, Accept::Groth16Only, wtns_buffer, wtns_size,
+                     proof_buffer, proof_size, public_buffer, public_size,
+                     error_msg, error_msg_maxsize);
+}
+
+int
+groth16_prover_zkey_file(
+    const char          *zkey_file_path,
+    const void          *wtns_buffer,
+    unsigned long long   wtns_size,
+    char                *proof_buffer,
+    unsigned long long  *proof_size,
+    char                *public_buffer,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProveOnceZkeyFile(zkey_file_path, Accept::Groth16Only, wtns_buffer, wtns_size,
+                             proof_buffer, proof_size, public_buffer, public_size,
+                             error_msg, error_msg_maxsize);
+}
+
+//
+// Any protocol
+//
+
+int
+rapidsnark_public_size_for_zkey_buf(
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return Guarded(error_msg, error_msg_maxsize, [&] {
+        BinFileUtils::BinFile zkey(zkey_buffer, zkey_size, "zkey", 1);
+
+        *public_size = PublicBufferMinSize(ReadZkeyInfo(zkey).nPublic);
+    });
+}
+
+int
+rapidsnark_public_size_for_zkey_file(
+    const char          *zkey_file_path,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return Guarded(error_msg, error_msg_maxsize, [&] {
+        auto zkey = BinFileUtils::openExisting(zkey_file_path, "zkey", 1);
+
+        *public_size = PublicBufferMinSize(ReadZkeyInfo(*zkey).nPublic);
+    });
+}
+
+int
+rapidsnark_proof_size_for_zkey_buf(
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    unsigned long long  *proof_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return Guarded(error_msg, error_msg_maxsize, [&] {
+        BinFileUtils::BinFile zkey(zkey_buffer, zkey_size, "zkey", 1);
+
+        *proof_size = ProofBufferMinSize(ReadZkeyInfo(zkey));
+    });
+}
+
+int
+rapidsnark_proof_size_for_zkey_file(
+    const char          *zkey_file_path,
+    unsigned long long  *proof_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return Guarded(error_msg, error_msg_maxsize, [&] {
+        auto zkey = BinFileUtils::openExisting(zkey_file_path, "zkey", 1);
+
+        *proof_size = ProofBufferMinSize(ReadZkeyInfo(*zkey));
+    });
+}
+
+int
+rapidsnark_prover_create(
+    void                **prover_object,
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProverCreate(prover_object, zkey_buffer, zkey_size, Accept::AnyProtocol,
+                        error_msg, error_msg_maxsize);
+}
+
+int
+rapidsnark_prover_create_zkey_file(
+    void                **prover_object,
+    const char          *zkey_file_path,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProverCreateZkeyFile(prover_object, zkey_file_path, Accept::AnyProtocol,
+                                error_msg, error_msg_maxsize);
+}
+
+int
+rapidsnark_prover_prove(
+    void                *prover_object,
+    const void          *wtns_buffer,
+    unsigned long long   wtns_size,
+    char                *proof_buffer,
+    unsigned long long  *proof_size,
+    char                *public_buffer,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProverProve(prover_object, wtns_buffer, wtns_size, proof_buffer, proof_size,
+                       public_buffer, public_size, error_msg, error_msg_maxsize);
+}
+
+void
+rapidsnark_prover_destroy(void *prover_object)
+{
+    ProverDestroy(prover_object);
+}
+
+int
+rapidsnark_prove(
+    const void          *zkey_buffer,
+    unsigned long long   zkey_size,
+    const void          *wtns_buffer,
+    unsigned long long   wtns_size,
+    char                *proof_buffer,
+    unsigned long long  *proof_size,
+    char                *public_buffer,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProveOnce(zkey_buffer, zkey_size, Accept::AnyProtocol, wtns_buffer, wtns_size,
+                     proof_buffer, proof_size, public_buffer, public_size,
+                     error_msg, error_msg_maxsize);
+}
+
+int
+rapidsnark_prove_zkey_file(
+    const char          *zkey_file_path,
+    const void          *wtns_buffer,
+    unsigned long long   wtns_size,
+    char                *proof_buffer,
+    unsigned long long  *proof_size,
+    char                *public_buffer,
+    unsigned long long  *public_size,
+    char                *error_msg,
+    unsigned long long   error_msg_maxsize)
+{
+    return ProveOnceZkeyFile(zkey_file_path, Accept::AnyProtocol, wtns_buffer, wtns_size,
+                             proof_buffer, proof_size, public_buffer, public_size,
+                             error_msg, error_msg_maxsize);
 }
