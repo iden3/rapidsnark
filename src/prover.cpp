@@ -144,7 +144,9 @@ public:
                        std::string        &stringProof,
                        std::string        &stringPublic) = 0;
 
-    static Groth16Prover *create(const void *zkey_buffer, unsigned long long zkey_size);
+    // The prover reads from the zkey for as long as it lives, and takes the
+    // file with it so that it lives as long.
+    static Groth16Prover *create(std::unique_ptr<BinFileUtils::BinFile> zkey);
 };
 
 template <typename Engine>
@@ -209,10 +211,8 @@ public:
 };
 
 Groth16Prover *
-Groth16Prover::create(const void *zkey_buffer, unsigned long long zkey_size)
+Groth16Prover::create(std::unique_ptr<BinFileUtils::BinFile> zkey)
 {
-    std::unique_ptr<BinFileUtils::BinFile> zkey(
-        new BinFileUtils::BinFile(zkey_buffer, zkey_size, "zkey", 1));
     std::unique_ptr<ZKeyUtils::Header> header = ZKeyUtils::loadHeader(zkey.get());
 
     switch (CurveOfZkey(*header)) {
@@ -308,9 +308,10 @@ groth16_prover_create(
             throw std::invalid_argument("Null zkey buffer");
         }
 
-        Groth16Prover *prover = Groth16Prover::create(zkey_buffer, zkey_size);
+        std::unique_ptr<BinFileUtils::BinFile> zkey(
+            new BinFileUtils::BinFile(zkey_buffer, zkey_size, "zkey", 1));
 
-        *prover_object = prover;
+        *prover_object = Groth16Prover::create(std::move(zkey));
 
     } catch (std::exception& e) {
         CopyError(error_msg, error_msg_maxsize, e);
@@ -336,22 +337,37 @@ groth16_prover_create_zkey_file(
     char                *error_msg,
     unsigned long long   error_msg_maxsize)
 {
-    BinFileUtils::FileLoader fileLoader;
-
     try {
-        fileLoader.load(zkey_file_path);
+        if (zkey_file_path == NULL) {
+            throw std::invalid_argument("Null zkey file path");
+        }
+
+        // The file stays mapped for as long as the prover lives. Mapped only
+        // for the length of this call, as it was, the prover was left reading
+        // memory that was no longer there.
+        auto zkey = BinFileUtils::openExisting(zkey_file_path, "zkey", 1);
+
+        if (prover_object == NULL) {
+            throw std::invalid_argument("Null prover object");
+        }
+
+        *prover_object = Groth16Prover::create(std::move(zkey));
 
     } catch (std::exception& e) {
         CopyError(error_msg, error_msg_maxsize, e);
         return PROVER_ERROR;
+
+    } catch (std::exception *e) {
+        CopyError(error_msg, error_msg_maxsize, *e);
+        delete e;
+        return PROVER_ERROR;
+
+    } catch (...) {
+        CopyErrorFmt(error_msg, error_msg_maxsize, "unknown error");
+        return PROVER_ERROR;
     }
 
-    return groth16_prover_create(
-                prover_object,
-                fileLoader.dataBuffer(),
-                fileLoader.dataSize(),
-                error_msg,
-                error_msg_maxsize);
+    return PROVER_OK;
 }
 
 int
