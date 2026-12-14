@@ -148,6 +148,8 @@ set(LIB_SOURCES
     fileloader.hpp
     prover.cpp
     prover.h
+    keccak256.hpp
+    keccak256.cpp
     verifier.cpp
     verifier.h
     ../depends/ffiasm/c/misc.cpp
@@ -275,6 +277,22 @@ if(BUILD_TESTS)
         set_tests_properties(bls12_381_verify_refuses_public_not_decimal
                 PROPERTIES PASS_REGULAR_EXPRESSION "Error: invalid inputs data")
     endif()
+
+    # Keccak-256, which the PLONK transcript hashes with, against known answers.
+    add_executable(test_keccak256 test_keccak256.cpp keccak256.cpp)
+    add_test(NAME keccak256 COMMAND test_keccak256)
+
+    # The PLONK prover gives the proofs snarkjs gives with the same blinding
+    # values, on every curve in the build.
+    add_executable(test_plonk_fflonk_vectors test_plonk_fflonk_vectors.cpp)
+    target_link_libraries(test_plonk_fflonk_vectors rapidsnarkStatic)
+
+    if(OpenMP_CXX_FOUND AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(test_plonk_fflonk_vectors OpenMP::OpenMP_CXX)
+    endif()
+
+    add_test(NAME plonk_vectors
+            COMMAND test_plonk_fflonk_vectors ${CMAKE_SOURCE_DIR}/testdata/plonk_fflonk)
 
     # A curve left out of the build must be refused by name, not mis-proved.
     if(NOT USE_BN254)
