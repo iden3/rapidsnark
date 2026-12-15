@@ -299,7 +299,7 @@ if(BUILD_TESTS)
 
     # The library functions for a zkey of any protocol, next to the Groth16 ones.
     add_executable(test_prover_api test_prover_api.cpp)
-    target_link_libraries(test_prover_api rapidsnarkStatic)
+    target_link_libraries(test_prover_api rapidsnarkStatic pthread)
 
     if(OpenMP_CXX_FOUND AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(test_plonk_fflonk_vectors OpenMP::OpenMP_CXX)

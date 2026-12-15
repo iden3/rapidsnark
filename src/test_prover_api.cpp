@@ -3,9 +3,9 @@
 // protocol is picked from the zkey, the buffer sizes, the error codes, and
 // that a prover made from a zkey file keeps working after it is made.
 //
-// The proofs themselves are checked elsewhere: PLONK and FFLONK against
-// snarkjs's proofs in test_plonk_fflonk_vectors, and with snarkjs in
-// tools/test_plonk_fflonk.sh.
+// Every Groth16 proof made here is verified with groth16_verify. The PLONK
+// and FFLONK proofs are checked elsewhere: against snarkjs's proofs in
+// test_plonk_fflonk_vectors, and with snarkjs in tools/test_plonk_fflonk.sh.
 //
 // Usage: test_prover_api <testdata directory>
 
@@ -16,11 +16,13 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "prover.h"
+#include "verifier.h"
 
 using json = nlohmann::json;
 
@@ -125,10 +127,25 @@ struct Sizes {
     unsigned long long publicSignals;
 };
 
-// A proof that came back right: the sizes, the text, the protocol and the curve.
-void checkProof(const std::string &name, const Result &r, const Sizes &sizes,
-                const std::string &protocol, const std::string &curve, const json &publicSignals)
+struct Fixture {
+    std::string       name;
+    std::string       zkeyPath;
+    std::vector<char> zkey;
+    std::vector<char> wtns;
+    std::string       protocol;
+    std::string       curve;
+    json              publicSignals;
+    std::string       verificationKey;   // of a Groth16 circuit
+};
+
+// A proof that came back right: the sizes, the text, the protocol and the
+// curve. A Groth16 proof must also verify.
+void checkProof(const std::string &name, const Result &r, const Sizes &sizes, const Fixture &f)
 {
+    const std::string &protocol = f.protocol;
+    const std::string &curve = f.curve;
+    const json &publicSignals = f.publicSignals;
+
     check(r.code == PROVER_OK, name + ": proves (" + r.error + ")");
     if (r.code != PROVER_OK) {
         return;
@@ -145,17 +162,24 @@ void checkProof(const std::string &name, const Result &r, const Sizes &sizes,
         check(proof.at("curve") == curve, name + ": the proof names the curve");
     }
     check(json::parse(r.publicSignals) == publicSignals, name + ": the public signals");
-}
 
-struct Fixture {
-    std::string       name;
-    std::string       zkeyPath;
-    std::vector<char> zkey;
-    std::vector<char> wtns;
-    std::string       protocol;
-    std::string       curve;
-    json              publicSignals;
-};
+    if (protocol == "groth16") {
+        char error[1024] = "";
+
+        check(groth16_verify(r.proof.c_str(), r.publicSignals.c_str(), f.verificationKey.c_str(),
+                             error, sizeof(error)) == VERIFIER_VALID_PROOF,
+              name + ": the proof verifies (" + error + ")");
+
+        // And not with another public signal, when the circuit has one.
+        json other = publicSignals;
+        if (!other.empty()) {
+            other[0] = other[0] == "1" ? "2" : "1";
+            check(groth16_verify(r.proof.c_str(), other.dump().c_str(), f.verificationKey.c_str(),
+                                 error, sizeof(error)) == VERIFIER_INVALID_PROOF,
+                  name + ": the proof does not verify with another public signal");
+        }
+    }
+}
 
 Sizes checkSizes(const Fixture &f)
 {
@@ -189,14 +213,14 @@ void testAnyProtocol(const Fixture &f)
         return rapidsnark_prove(f.zkey.data(), f.zkey.size(), f.wtns.data(), f.wtns.size(),
                                 proof, proofSize, pub, pubSize, error, errorSize);
     });
-    checkProof(f.name + ", rapidsnark_prove", once, sizes, f.protocol, f.curve, f.publicSignals);
+    checkProof(f.name + ", rapidsnark_prove", once, sizes, f);
 
     Result fromFile = prove(sizes.proof, sizes.publicSignals, [&] (char *proof, unsigned long long *proofSize,
             char *pub, unsigned long long *pubSize, char *error, unsigned long long errorSize) {
         return rapidsnark_prove_zkey_file(f.zkeyPath.c_str(), f.wtns.data(), f.wtns.size(),
                                           proof, proofSize, pub, pubSize, error, errorSize);
     });
-    checkProof(f.name + ", rapidsnark_prove_zkey_file", fromFile, sizes, f.protocol, f.curve, f.publicSignals);
+    checkProof(f.name + ", rapidsnark_prove_zkey_file", fromFile, sizes, f);
 
     // A prover object makes any number of proofs, and each is different.
     for (int fromPath = 0; fromPath < 2; fromPath++) {
@@ -219,7 +243,7 @@ void testAnyProtocol(const Fixture &f)
                 return rapidsnark_prover_prove(prover, f.wtns.data(), f.wtns.size(),
                                                proof, proofSize, pub, pubSize, err, errSize);
             });
-            checkProof(name + ", proof " + std::to_string(i + 1), r, sizes, f.protocol, f.curve, f.publicSignals);
+            checkProof(name + ", proof " + std::to_string(i + 1), r, sizes, f);
             check(r.proof != previous, name + ": each proof is different");
             previous = r.proof;
         }
@@ -294,14 +318,14 @@ void testGroth16Functions(const Fixture &f)
         return groth16_prover(f.zkey.data(), f.zkey.size(), f.wtns.data(), f.wtns.size(),
                               proof, pSize, pub, pubSize, err, errSize);
     });
-    checkProof(f.name + ", groth16_prover", r, sizes, f.protocol, f.curve, f.publicSignals);
+    checkProof(f.name + ", groth16_prover", r, sizes, f);
 
     r = prove(sizes.proof, sizes.publicSignals, [&] (char *proof, unsigned long long *pSize,
             char *pub, unsigned long long *pubSize, char *err, unsigned long long errSize) {
         return groth16_prover_zkey_file(f.zkeyPath.c_str(), f.wtns.data(), f.wtns.size(),
                                         proof, pSize, pub, pubSize, err, errSize);
     });
-    checkProof(f.name + ", groth16_prover_zkey_file", r, sizes, f.protocol, f.curve, f.publicSignals);
+    checkProof(f.name + ", groth16_prover_zkey_file", r, sizes, f);
 
     // A prover made from a file reads the file while it proves, after the
     // function that made it has returned.
@@ -323,7 +347,7 @@ void testGroth16Functions(const Fixture &f)
                 return groth16_prover_prove(prover, f.wtns.data(), f.wtns.size(),
                                             proof, pSize, pub, pubSize, err, errSize);
             });
-            checkProof(name + ", proof " + std::to_string(i + 1), r, sizes, f.protocol, f.curve, f.publicSignals);
+            checkProof(name + ", proof " + std::to_string(i + 1), r, sizes, f);
         }
         groth16_prover_destroy(prover);
     }
@@ -521,6 +545,74 @@ void testGroth16Errors(const Fixture &f)
     }
 }
 
+// Provers of one domain size share their FFT and coset tables. Here two of
+// them prove at the same time from two threads, one is destroyed, and the
+// other goes on proving with the tables both were using.
+void testSharedTables(const Fixture &f)
+{
+    const Sizes sizes = checkSizes(f);
+    const int nProvers = 2;
+    const int nProofs = 4;
+    char error[1024] = "";
+    void *provers[nProvers] = { NULL, NULL };
+
+    for (int i = 0; i < nProvers; i++) {
+        check(rapidsnark_prover_create(&provers[i], f.zkey.data(), f.zkey.size(), error, sizeof(error)) == PROVER_OK
+              && provers[i] != NULL, f.name + ": prover " + std::to_string(i + 1) + " of two (" + error + ")");
+        if (provers[i] == NULL) {
+            for (int j = 0; j < i; j++) {
+                rapidsnark_prover_destroy(provers[j]);
+            }
+            return;
+        }
+    }
+
+    // The checks count on the main thread only.
+    std::vector<Result> results(nProvers * nProofs);
+    std::vector<std::thread> threads;
+
+    for (int i = 0; i < nProvers; i++) {
+        threads.emplace_back([&, i] {
+            for (int j = 0; j < nProofs; j++) {
+                std::vector<char> proof(sizes.proof), pub(sizes.publicSignals);
+                char err[1024] = "";
+                Result &r = results[i * nProofs + j];
+
+                r.proofSize = proof.size();
+                r.publicSize = pub.size();
+                r.code = rapidsnark_prover_prove(provers[i], f.wtns.data(), f.wtns.size(), proof.data(), &r.proofSize,
+                                                 pub.data(), &r.publicSize, err, sizeof(err));
+                r.error = err;
+                if (r.code == PROVER_OK) {
+                    r.proof = proof.data();
+                    r.publicSignals = pub.data();
+                }
+            }
+        });
+    }
+    for (std::thread &thread : threads) {
+        thread.join();
+    }
+
+    for (int i = 0; i < nProvers; i++) {
+        for (int j = 0; j < nProofs; j++) {
+            checkProof(f.name + ", two provers at once, prover " + std::to_string(i + 1) + ", proof " + std::to_string(j + 1),
+                       results[i * nProofs + j], sizes, f);
+        }
+    }
+
+    rapidsnark_prover_destroy(provers[0]);
+
+    Result after = prove(sizes.proof, sizes.publicSignals, [&] (char *proof, unsigned long long *proofSize,
+            char *pub, unsigned long long *pubSize, char *err, unsigned long long errSize) {
+        return rapidsnark_prover_prove(provers[1], f.wtns.data(), f.wtns.size(),
+                                       proof, proofSize, pub, pubSize, err, errSize);
+    });
+    checkProof(f.name + ", a prover after the other of its size is destroyed", after, sizes, f);
+
+    rapidsnark_prover_destroy(provers[1]);
+}
+
 // A PLONK or FFLONK key of testdata/plonk_fflonk, with its witness.
 Fixture snarkjsFixture(const std::string &dir, const std::string &curveDir, const std::string &curve,
                        const std::string &circuit, const std::string &protocol)
@@ -548,6 +640,7 @@ Fixture groth16Fixture(const std::string &name, const std::string &base, const s
     f.wtns = readFile(base + "witness.wtns");
     f.protocol = "groth16";
     f.curve = curve;
+    f.verificationKey = readJson(base + "verification_key.json").dump();
 
     // The public signals are the first values of the witness, after the constant 1.
     unsigned long long publicSize = 0;
@@ -590,6 +683,7 @@ void testCurve(const std::string &dir, const std::string &curveDir, const std::s
     testAnyProtocol(groth16);
     testGroth16Functions(groth16);
     testGroth16Errors(groth16);
+    testSharedTables(groth16);
 
     for (const char *protocol : { "plonk", "fflonk" }) {
         for (const char *circuit : { "pub0", "pub1", "pub4", "sums" }) {
