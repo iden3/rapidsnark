@@ -7,7 +7,9 @@
     .global Fr_rawSubSL
     .global Fr_rawSubLS
     .global Fr_rawMMul
+    .global Fr_rawMSquare
     .global Fr_rawMMul1
+    .global Fr_rawToMontgomery
     .global Fr_rawFromMontgomery
     .global Fr_rawCopy
     .global Fr_rawSwap
@@ -31,7 +33,9 @@
     .global _Fr_rawSubSL
     .global _Fr_rawSubLS
     .global _Fr_rawMMul
+    .global _Fr_rawMSquare
     .global _Fr_rawMMul1
+    .global _Fr_rawToMontgomery
     .global _Fr_rawFromMontgomery
     .global _Fr_rawCopy
     .global _Fr_rawSwap
@@ -297,6 +301,7 @@ Fr_rawNegLS_done:
 
 Fr_rawMMul:
 _Fr_rawMMul:
+Fr_rawMMul_entry:
         stp   x19, x20, [sp, #-16]!
         stp   x21, x22, [sp, #-16]!
 
@@ -504,6 +509,18 @@ _Fr_rawMMul:
         ldp   x21, x22, [sp], #16
         ldp   x19, x20, [sp], #16
         ret
+
+
+Fr_rawMSquare:
+_Fr_rawMSquare:
+        mov    x2,  x1
+        b     Fr_rawMMul_entry
+
+
+Fr_rawToMontgomery:
+_Fr_rawToMontgomery:
+        adr    x2, Fr_rawR2
+        b     Fr_rawMMul_entry
 
 
 Fr_rawMMul1:
@@ -1188,5 +1205,6 @@ Fr_rawShl_word_shift:
 
     .align 8
 Fr_rawq:    .quad 0x43e1f593f0000001,0x2833e84879b97091,0xb85045b68181585d,0x30644e72e131a029
+Fr_rawR2:   .quad 0x1bb8e645ae216da7,0x53fe3ab1e35c59e3,0x8c49833d53bb8085,0x0216d0b17f4e44a5
 Fr_np:      .quad 0xc2e1f593efffffff
 Fr_lboMask: .quad 0x3fffffffffffffff
