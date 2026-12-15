@@ -498,6 +498,29 @@ void testArguments(const Fixture &f)
     groth16_prover_destroy(NULL);
 }
 
+// What a Groth16 prover refuses.
+void testGroth16Errors(const Fixture &f)
+{
+    // The fields of the header after the two primes are nVars, nPublic and
+    // domainSize. The transforms of the prover take a power of two: with
+    // zero they would never end, and with any other size they would run past
+    // their arrays.
+    const size_t header = sectionStart(f.zkey, 2);
+    const size_t n8q = readU32(f.zkey, header);
+    const size_t n8r = readU32(f.zkey, header + 4 + n8q);
+    const size_t domainSizeAt = header + 4 + n8q + 4 + n8r + 8;
+    const uint32_t domainSize = readU32(f.zkey, domainSizeAt);
+
+    check(domainSize >= 2 && (domainSize & (domainSize - 1)) == 0, f.name + ": the domain size is where it is read");
+
+    for (uint32_t changed : { (uint32_t)0, domainSize - 1, domainSize + 1, domainSize * 3, (uint32_t)0xffffffff }) {
+        std::vector<char> damaged(f.zkey);
+        writeU32(damaged, domainSizeAt, changed);
+        checkZkeyRefused(f.name + ": a zkey with domainSize set to " + std::to_string(changed),
+                         damaged, "Invalid zkey file: the domain size is not a power of two");
+    }
+}
+
 // A PLONK or FFLONK key of testdata/plonk_fflonk, with its witness.
 Fixture snarkjsFixture(const std::string &dir, const std::string &curveDir, const std::string &curve,
                        const std::string &circuit, const std::string &protocol)
@@ -566,6 +589,7 @@ void testCurve(const std::string &dir, const std::string &curveDir, const std::s
 {
     testAnyProtocol(groth16);
     testGroth16Functions(groth16);
+    testGroth16Errors(groth16);
 
     for (const char *protocol : { "plonk", "fflonk" }) {
         for (const char *circuit : { "pub0", "pub1", "pub4", "sums" }) {
