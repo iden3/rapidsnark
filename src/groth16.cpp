@@ -8,6 +8,7 @@
 #include <memory>
 #include <functional>
 #include <algorithm>
+#include <atomic>
 
 namespace Groth16 {
 
@@ -108,9 +109,18 @@ void witnessMSMs(
         msmC.collectTasks(tasks, arena.get(), arenaBytes);
 
         if (!tasks.empty()) {
-            threadPool.parallelFor(0, tasks.size(), [&] (int begin, int end, int numThread) {
-                for (int t = begin; t < end; t++) {
-                    tasks[t]((uint64_t)numThread);
+            // Every thread takes the next task when it is free, one at a
+            // time. parallelFor would hand the tasks out in blocks, a few to
+            // each thread up front: with cores of unequal speed, as phones
+            // and Apple silicon have, a slow core that starts with a block of
+            // G2 tasks finishes long after the others, and all wait for it.
+            std::atomic<uint64_t> next(0);
+
+            threadPool.parallelBlock([&] (uint64_t, uint64_t idThread) {
+                uint64_t t;
+
+                while ((t = next.fetch_add(1)) < tasks.size()) {
+                    tasks[t](idThread);
                 }
             });
         }
