@@ -97,9 +97,9 @@ extern "C" void Fr_rawAdd(FrRawElement pRawResult, const FrRawElement pRawA, con
 extern "C" void Fr_rawSub(FrRawElement pRawResult, const FrRawElement pRawA, const FrRawElement pRawB);
 extern "C" void Fr_rawNeg(FrRawElement pRawResult, const FrRawElement pRawA);
 extern "C" void Fr_rawMMul(FrRawElement pRawResult, const FrRawElement pRawA, const FrRawElement pRawB);
-           void Fr_rawMSquare(FrRawElement pRawResult, const FrRawElement pRawA);
+extern "C" void Fr_rawMSquare(FrRawElement pRawResult, const FrRawElement pRawA);
 extern "C" void Fr_rawMMul1(FrRawElement pRawResult, const FrRawElement pRawA, uint64_t pRawB);
-           void Fr_rawToMontgomery(FrRawElement pRawResult, const FrRawElement pRawA);
+extern "C" void Fr_rawToMontgomery(FrRawElement pRawResult, const FrRawElement pRawA);
 extern "C" void Fr_rawFromMontgomery(FrRawElement pRawResult, const FrRawElement pRawA);
 extern "C" int  Fr_rawIsEq(const FrRawElement pRawA, const FrRawElement pRawB);
 extern "C" int  Fr_rawIsZero(const FrRawElement pRawB);

@@ -97,9 +97,9 @@ extern "C" void Bls12381Fq_rawAdd(Bls12381FqRawElement pRawResult, const Bls1238
 extern "C" void Bls12381Fq_rawSub(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA, const Bls12381FqRawElement pRawB);
 extern "C" void Bls12381Fq_rawNeg(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA);
 extern "C" void Bls12381Fq_rawMMul(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA, const Bls12381FqRawElement pRawB);
-           void Bls12381Fq_rawMSquare(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA);
+extern "C" void Bls12381Fq_rawMSquare(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA);
 extern "C" void Bls12381Fq_rawMMul1(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA, uint64_t pRawB);
-           void Bls12381Fq_rawToMontgomery(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA);
+extern "C" void Bls12381Fq_rawToMontgomery(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA);
 extern "C" void Bls12381Fq_rawFromMontgomery(Bls12381FqRawElement pRawResult, const Bls12381FqRawElement pRawA);
 extern "C" int  Bls12381Fq_rawIsEq(const Bls12381FqRawElement pRawA, const Bls12381FqRawElement pRawB);
 extern "C" int  Bls12381Fq_rawIsZero(const Bls12381FqRawElement pRawB);
