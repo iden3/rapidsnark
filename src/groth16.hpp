@@ -194,6 +194,36 @@ namespace Groth16 {
     };
 #pragma pack(pop)
 
+    // The fewest threads of the pool with which the prover runs the four
+    // multiexponentiations over the witness as one batch. Below it they run
+    // one after another: the batch holds the scratch memory of all four at
+    // once, a poor trade on a phone.
+    const u_int64_t BATCHED_WITNESS_MSMS_MIN_THREADS = 12;
+
+    // The four multiexponentiations over the witness of a proof: pi_a, pib1
+    // and pi_b are the sums of wtns[i] * points[i] over the nVars values, and
+    // pi_c the sum over the values that follow the nPublic + 1 public ones,
+    // with pointsC[0] for the first of them.
+    //
+    // Batched or not, the points are the same. Prover::prove batches with
+    // BATCHED_WITNESS_MSMS_MIN_THREADS threads or more: the argument is there
+    // so that both ways can be tested on any machine.
+    template <typename Engine>
+    void witnessMSMs(
+        Engine &E,
+        typename Engine::G1PointAffine *pointsA,
+        typename Engine::G1PointAffine *pointsB1,
+        typename Engine::G2PointAffine *pointsB2,
+        typename Engine::G1PointAffine *pointsC,
+        typename Engine::FrElement *wtns,
+        u_int32_t nVars,
+        u_int32_t nPublic,
+        bool batched,
+        typename Engine::G1Point &pi_a,
+        typename Engine::G1Point &pib1,
+        typename Engine::G2Point &pi_b,
+        typename Engine::G1Point &pi_c);
+
     template <typename Engine>
     class Prover {
 
