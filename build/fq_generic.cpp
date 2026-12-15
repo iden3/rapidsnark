@@ -1,12 +1,19 @@
 #include "fq.hpp"
 #include <cstdint>
 #include <cstring>
+#include <cassert>
 
 FqElement Fq_q  = {0, 0x80000000, {0x3c208c16d87cfd47,0x97816a916871ca8d,0xb85045b68181585d,0x30644e72e131a029}};
 FqElement Fq_R2 = {0, 0x80000000, {0xf32cfc5b538afa89,0xb5e71911d44501fb,0x47ab1eff0a417ff6,0x06d89f71cab8351f}};
 FqElement Fq_R3 = {0, 0x80000000, {0xb1cd6dafda1530df,0x62f210e6a7283db6,0xef7f0b0c0ada0afb,0x20fd6e902d592544}};
 
 static FqRawElement half = {0x9e10460b6c3e7ea3,0xcbc0b548b438e546,0xdc2822db40c0ac2e,0x183227397098d014};
+static FqRawElement zero = {0};
+
+#if defined(USE_ASM) && defined(ARCH_ARM64)
+// The arm64 asm has no rawMSquare or rawToMontgomery: build them on its
+// rawMMul here. The copies in fq_raw_generic.cpp would run the GMP mpn
+// Montgomery multiplication instead, so arm64 builds do not link that file.
 static FqRawElement Fq_rawR2 = {0xf32cfc5b538afa89,0xb5e71911d44501fb,0x47ab1eff0a417ff6,0x06d89f71cab8351f};
 
 void Fq_rawMSquare(FqRawElement pRawResult, const FqRawElement pRawA)
@@ -14,10 +21,12 @@ void Fq_rawMSquare(FqRawElement pRawResult, const FqRawElement pRawA)
     Fq_rawMMul(pRawResult, pRawA, pRawA);
 }
 
-void Fq_rawToMontgomery(FqRawElement pRawResult, const FqRawElement &pRawA)
+void Fq_rawToMontgomery(FqRawElement pRawResult, const FqRawElement pRawA)
 {
     Fq_rawMMul(pRawResult, pRawA, Fq_rawR2);
 }
+#endif
+
 
 void Fq_copy(PFqElement r, const PFqElement a)
 {
@@ -279,7 +288,6 @@ void Fq_mul(PFqElement r, PFqElement a, PFqElement b)
     }
 }
 
-
 void Fq_toLongNormal(PFqElement r, PFqElement a)
 {
     if (a->type & Fq_LONG)
@@ -318,7 +326,7 @@ void Fq_toMontgomery(PFqElement r, PFqElement a)
     }
     else if (a->shortVal < 0)
     {
-       int64_t a_shortVal = a->shortVal;
+        int64_t a_shortVal = a->shortVal;
        Fq_rawMMul1(r->longVal, Fq_R2.longVal, -a_shortVal);
        Fq_rawNeg(r->longVal, r->longVal);
 
@@ -336,7 +344,6 @@ void Fq_copyn(PFqElement r, PFqElement a, int n)
 {
     std::memcpy(r, a, n * sizeof(FqElement));
 }
-
 
 static inline int has_add32_overflow(int64_t val)
 {
@@ -779,7 +786,7 @@ int Fq_longNormal(PFqElement pE)
          return Fq_longNeg(pE);
     }
 
-    if (pE->longVal[1] || pE->longVal[2] || pE->longVal[3])
+    if (memcmp(&pE->longVal[1], zero, (sizeof(pE->longVal) - sizeof(pE->longVal[0]))))
     {
         return Fq_longNeg(pE);
     }
@@ -1509,7 +1516,7 @@ static inline void and_s1l2n(PFqElement r, PFqElement a, PFqElement b)
 
     if (a->shortVal >= 0)
     {
-        a_n = {0, 0, {(uint64_t)a->shortVal, 0, 0, 0}};
+        a_n = {0, 0, {(uint64_t)a->shortVal}};
     }
     else
     {
@@ -1530,7 +1537,7 @@ static inline void and_l1ms2(PFqElement r, PFqElement a, PFqElement b)
 
     if (b->shortVal >= 0)
     {
-        b_n = {0, 0, {(uint64_t)b->shortVal, 0, 0, 0}};
+        b_n = {0, 0, {(uint64_t)b->shortVal}};
     }
     else
     {
@@ -1551,7 +1558,7 @@ static inline void and_s1l2m(PFqElement r, PFqElement a, PFqElement b)
 
     if (a->shortVal >= 0)
     {
-        a_n = {0, 0, {(uint64_t)a->shortVal, 0, 0, 0}};
+        a_n = {0, 0, {(uint64_t)a->shortVal}};
     }
     else
     {
@@ -1569,7 +1576,7 @@ static inline void and_l1ns2(PFqElement r, PFqElement a, PFqElement b)
 
     if (b->shortVal >= 0)
     {
-        b_n = {0, 0, {(uint64_t)b->shortVal, 0, 0, 0}};
+        b_n = {0, 0, {(uint64_t)b->shortVal}};
     }
     else
     {
@@ -1801,7 +1808,7 @@ static inline void do_shr(PFqElement r, PFqElement a, uint64_t b)
 
 static inline void Fq_shr_big_shift(PFqElement r, PFqElement a, PFqElement b)
 {
-    static FqRawElement max_shift = {254, 0, 0, 0};
+    static FqRawElement max_shift = {254};
 
     FqRawElement shift;
 
@@ -1819,7 +1826,7 @@ static inline void Fq_shr_big_shift(PFqElement r, PFqElement a, PFqElement b)
 
 static inline void Fq_shr_long(PFqElement r, PFqElement a, PFqElement b)
 {
-    static FqRawElement max_shift = {254, 0, 0, 0};
+    static FqRawElement max_shift = {254};
 
     if (Fq_rawCmp(b->longVal, max_shift) >= 0)
     {
@@ -1877,7 +1884,7 @@ void Fq_shr(PFqElement r, PFqElement a, PFqElement b)
 
 static inline void Fq_shl_big_shift(PFqElement r, PFqElement a, PFqElement b)
 {
-    static FqRawElement max_shift = {254, 0, 0, 0};
+    static FqRawElement max_shift = {254};
 
     FqRawElement shift;
 
@@ -1895,7 +1902,7 @@ static inline void Fq_shl_big_shift(PFqElement r, PFqElement a, PFqElement b)
 
 static inline void Fq_shl_long(PFqElement r, PFqElement a, PFqElement b)
 {
-    static FqRawElement max_shift = {254, 0, 0, 0};
+    static FqRawElement max_shift = {254};
 
     if (Fq_rawCmp(b->longVal, max_shift) >= 0)
     {
@@ -2024,7 +2031,7 @@ static inline void or_s1l2m(PFqElement r, PFqElement a, PFqElement b)
 
     if (a->shortVal >= 0)
     {
-        a_n = {0, 0, {(uint64_t)a->shortVal, 0, 0, 0}};
+        a_n = {0, 0, {(uint64_t)a->shortVal}};
     }
     else
     {
@@ -2042,7 +2049,7 @@ static inline void or_s1l2n(PFqElement r, PFqElement a, PFqElement b)
 
     if (a->shortVal >= 0)
     {
-        a_n = {0, 0, {(uint64_t)a->shortVal, 0, 0, 0}};
+        a_n = {0, 0, {(uint64_t)a->shortVal}};
     }
     else
     {
@@ -2060,7 +2067,7 @@ static inline void or_l1ns2(PFqElement r, PFqElement a, PFqElement b)
 
     if (b->shortVal >= 0)
     {
-        b_n = {0, 0, {(uint64_t)b->shortVal, 0, 0, 0}};
+        b_n = {0, 0, {(uint64_t)b->shortVal}};
     }
     else
     {
@@ -2081,7 +2088,7 @@ static inline void or_l1ms2(PFqElement r, PFqElement a, PFqElement b)
 
     if (b->shortVal >= 0)
     {
-        b_n = {0, 0, {(uint64_t)b->shortVal, 0, 0, 0}};
+        b_n = {0, 0, {(uint64_t)b->shortVal}};
     }
     else
     {
@@ -2211,7 +2218,7 @@ static inline void xor_s1l2n(PFqElement r, PFqElement a, PFqElement b)
 
     if (a->shortVal >= 0)
     {
-        a_n = {0, 0, {(uint64_t)a->shortVal, 0, 0, 0}};
+        a_n = {0, 0, {(uint64_t)a->shortVal}};
     }
     else
     {
@@ -2232,7 +2239,7 @@ static inline void xor_s1l2m(PFqElement r, PFqElement a, PFqElement b)
 
     if (a->shortVal >= 0)
     {
-        a_n = {0, 0, {(uint64_t)a->shortVal, 0, 0, 0}};
+        a_n = {0, 0, {(uint64_t)a->shortVal}};
     }
     else
     {
@@ -2250,7 +2257,7 @@ static inline void xor_l1ns2(PFqElement r, PFqElement a, PFqElement b)
 
     if (b->shortVal >= 0)
     {
-        b_n = {0, 0, {(uint64_t)b->shortVal, 0, 0, 0}};
+        b_n = {0, 0, {(uint64_t)b->shortVal}};
     }
     else
     {
@@ -2271,7 +2278,7 @@ static inline void xor_l1ms2(PFqElement r, PFqElement a, PFqElement b)
 
     if (b->shortVal >= 0)
     {
-        b_n = {0, 0, {(uint64_t)b->shortVal, 0, 0, 0}};
+        b_n = {0, 0, {(uint64_t)b->shortVal}};
     }
     else
     {
