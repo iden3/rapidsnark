@@ -32,12 +32,12 @@ namespace Groth16 {
     class DomainTables {
         Engine &E;
 
-        // Only the constructor and destructor touch these. Everyone else goes
-        // through the accessors below, which cannot hand back anything
-        // writable -- so the compiler, not convention, keeps a shared table
-        // immutable for the provers borrowing it.
-        FFT<typename Engine::Fr> *fft_;
-        typename Engine::FrElement *cosetBR_;
+        // Only the constructor touches these. Everyone else goes through the
+        // accessors below, which cannot hand back anything writable -- so the
+        // compiler, not convention, keeps a shared table immutable for the
+        // provers borrowing it.
+        std::unique_ptr<FFT<typename Engine::Fr>> fft_;
+        std::unique_ptr<typename Engine::FrElement[]> cosetBR_;
     public:
         const u_int32_t domainSize;
 
@@ -48,26 +48,41 @@ namespace Groth16 {
         // array.
         FFT<typename Engine::Fr> &fft() const { return *fft_; }
 
-        const typename Engine::FrElement *cosetBR() const { return cosetBR_; }
+        const typename Engine::FrElement *cosetBR() const { return cosetBR_.get(); }
 
+        // domainSize is a power of two: the zkey loader refuses any other.
+        // Throws std::range_error when the field has no root of unity of
+        // order 2*domainSize, before it builds anything.
         DomainTables(Engine &_E, u_int32_t _domainSize)
-            : E(_E), fft_(nullptr), cosetBR_(nullptr), domainSize(_domainSize)
+            : E(_E), domainSize(_domainSize)
         {
             // The transforms only ever run at domainSize; the finer omega_2n
             // needed for the coset shift is derived directly instead of
             // paying for a roots table twice the transform size.
-            fft_ = new FFT<typename Engine::Fr>(domainSize);
+            //
+            // It is asked for first, from an FFT of the smallest size: a
+            // domain at the field's limit has no omega_2n, and that must be
+            // found out before the tables are built, not after. A table of
+            // size 2 covers the roots of order 2, so 2n = 2 * 2^domainPow is
+            // domainPow orders finer.
+            u_int32_t domainPow;
+            typename Engine::FrElement w2n;
+            {
+                FFT<typename Engine::Fr> smallest(2);
+
+                domainPow = smallest.log2(domainSize);
+                smallest.higherRootOfUnity(w2n, domainPow);
+            }
+
+            fft_.reset(new FFT<typename Engine::Fr>(domainSize));
 
             // Coset shift ω_2n^BR(i) with the iFFT's 1/n folded in, indexed
             // in bit-reversed order for the permutation-free h pipeline.
             // Built once; reused by every proof of every prover sharing this
             // domain size.
-            cosetBR_ = new typename Engine::FrElement[domainSize];
+            cosetBR_.reset(new typename Engine::FrElement[domainSize]);
 
-            u_int32_t domainPow = fft_->log2(domainSize);
-
-            typename Engine::FrElement w2n;
-            fft_->higherRootOfUnity(w2n, 1);
+            typename Engine::FrElement *const coset = cosetBR_.get();
 
             const typename Engine::FrElement nInv = fft_->nInv(domainPow);
 
@@ -93,15 +108,10 @@ namespace Groth16 {
                 E.fr.mul(v, v, nInv);
 
                 for (u_int64_t j = begin; j < (u_int64_t)end; j++) {
-                    E.fr.copy(cosetBR_[BR(j, domainPow)], v);
+                    E.fr.copy(coset[BR(j, domainPow)], v);
                     E.fr.mul(v, v, w2n);
                 }
             });
-        }
-
-        ~DomainTables() {
-            delete fft_;
-            delete [] cosetBR_;
         }
 
         DomainTables(const DomainTables &) = delete;
