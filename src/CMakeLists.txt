@@ -213,15 +213,17 @@ if(BUILD_TESTS)
         endif()
         add_test(NAME test_public_size COMMAND test_public_size circuit_final.zkey 86
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/testdata)
-
-        add_executable(test_msm test_msm.cpp)
-        target_link_libraries(test_msm rapidsnarkStaticFrFq pthread)
-        if(OpenMP_CXX_FOUND AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
-           AND NOT TARGET_PLATFORM MATCHES "android")
-            target_link_libraries(test_msm OpenMP::OpenMP_CXX)
-        endif()
-        add_test(NAME test_msm COMMAND test_msm)
     endif()
+
+    # The multiexponentiations and the transforms of the Groth16 prover, on
+    # every curve in the build.
+    add_executable(test_msm test_msm.cpp)
+    target_link_libraries(test_msm rapidsnarkStaticFrFq pthread)
+    if(OpenMP_CXX_FOUND AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
+       AND NOT TARGET_PLATFORM MATCHES "android")
+        target_link_libraries(test_msm OpenMP::OpenMP_CXX)
+    endif()
+    add_test(NAME test_msm COMMAND test_msm)
 
     if(USE_BLS12_381)
         # BLS12-381 group arithmetic against EIP-2537 and zkcrypto/arkworks vectors.
