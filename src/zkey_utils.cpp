@@ -48,6 +48,13 @@ std::unique_ptr<Header> loadHeader(BinFileUtils::BinFile *f) {
     h->vk_delta2 = f->read(h->n8q*4);
     f->endReadSection();
 
+    // The prover's transforms are of this size, and they take a power of two:
+    // with any other size they run past their arrays, and with zero they
+    // never end.
+    if (h->domainSize == 0 || (h->domainSize & (h->domainSize - 1)) != 0) {
+        throw std::invalid_argument("Invalid zkey file: the domain size is not a power of two");
+    }
+
     h->nCoefs = f->getSectionSize(4) / (12 + h->n8r);
 
     return h;

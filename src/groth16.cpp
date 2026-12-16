@@ -8,6 +8,7 @@
 #include <memory>
 #include <functional>
 #include <algorithm>
+#include <atomic>
 
 namespace Groth16 {
 
@@ -51,22 +52,31 @@ std::unique_ptr<Prover<Engine>> makeProver(
 }
 
 template <typename Engine>
-std::unique_ptr<Proof<Engine>> Prover<Engine>::prove(typename Engine::FrElement *wtns) {
-
+void witnessMSMs(
+    Engine &E,
+    typename Engine::G1PointAffine *pointsA,
+    typename Engine::G1PointAffine *pointsB1,
+    typename Engine::G2PointAffine *pointsB2,
+    typename Engine::G1PointAffine *pointsC,
+    typename Engine::FrElement *wtns,
+    u_int32_t nVars,
+    u_int32_t nPublic,
+    bool batched,
+    typename Engine::G1Point &pi_a,
+    typename Engine::G1Point &pib1,
+    typename Engine::G2Point &pi_b,
+    typename Engine::G1Point &pi_c)
+{
     ThreadPool &threadPool = ThreadPool::defaultPool();
     const uint64_t nThreads = threadPool.getThreadCount();
 
     uint32_t sW = sizeof(wtns[0]);
-    typename Engine::G1Point pi_a;
-    typename Engine::G1Point pib1;
-    typename Engine::G2Point pi_b;
-    typename Engine::G1Point pi_c;
 
     uint8_t *scalarsABB2 = (uint8_t *)wtns;
     uint8_t *scalarsC = (uint8_t *)((uint64_t)wtns + (nPublic +1)*sW);
     const uint64_t nC = nVars - nPublic - 1;
 
-    if (nThreads >= 12) {
+    if (batched) {
         // Batched: prepare all four witness MSMs, then run every bucket task
         // in one parallel region so no MSM's straggler tail leaves cores idle.
         // Each MSM sizes windows/slices for a quarter of the pool.
@@ -99,9 +109,18 @@ std::unique_ptr<Proof<Engine>> Prover<Engine>::prove(typename Engine::FrElement 
         msmC.collectTasks(tasks, arena.get(), arenaBytes);
 
         if (!tasks.empty()) {
-            threadPool.parallelFor(0, tasks.size(), [&] (int begin, int end, int numThread) {
-                for (int t = begin; t < end; t++) {
-                    tasks[t]((uint64_t)numThread);
+            // Every thread takes the next task when it is free, one at a
+            // time. parallelFor would hand the tasks out in blocks, a few to
+            // each thread up front: with cores of unequal speed, as phones
+            // and Apple silicon have, a slow core that starts with a block of
+            // G2 tasks finishes long after the others, and all wait for it.
+            std::atomic<uint64_t> next(0);
+
+            threadPool.parallelBlock([&] (uint64_t, uint64_t idThread) {
+                uint64_t t;
+
+                while ((t = next.fetch_add(1)) < tasks.size()) {
+                    tasks[t](idThread);
                 }
             });
         }
@@ -123,6 +142,21 @@ std::unique_ptr<Proof<Engine>> Prover<Engine>::prove(typename Engine::FrElement 
         LOG_TRACE("Start Multiexp C");
         E.g1.multiMulByScalarMSM(pi_c, pointsC, scalarsC, sW, nC);
     }
+}
+
+template <typename Engine>
+std::unique_ptr<Proof<Engine>> Prover<Engine>::prove(typename Engine::FrElement *wtns) {
+
+    ThreadPool &threadPool = ThreadPool::defaultPool();
+
+    typename Engine::G1Point pi_a;
+    typename Engine::G1Point pib1;
+    typename Engine::G2Point pi_b;
+    typename Engine::G1Point pi_c;
+
+    witnessMSMs(E, pointsA, pointsB1, pointsB2, pointsC, wtns, nVars, nPublic,
+                threadPool.getThreadCount() >= BATCHED_WITNESS_MSMS_MIN_THREADS,
+                pi_a, pib1, pi_b, pi_c);
 
     std::ostringstream ss2;
     ss2 << "pi_a: " << E.g1.toString(pi_a);
