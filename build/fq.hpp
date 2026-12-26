@@ -97,9 +97,9 @@ extern "C" void Fq_rawAdd(FqRawElement pRawResult, const FqRawElement pRawA, con
 extern "C" void Fq_rawSub(FqRawElement pRawResult, const FqRawElement pRawA, const FqRawElement pRawB);
 extern "C" void Fq_rawNeg(FqRawElement pRawResult, const FqRawElement pRawA);
 extern "C" void Fq_rawMMul(FqRawElement pRawResult, const FqRawElement pRawA, const FqRawElement pRawB);
-           void Fq_rawMSquare(FqRawElement pRawResult, const FqRawElement pRawA);
+extern "C" void Fq_rawMSquare(FqRawElement pRawResult, const FqRawElement pRawA);
 extern "C" void Fq_rawMMul1(FqRawElement pRawResult, const FqRawElement pRawA, uint64_t pRawB);
-           void Fq_rawToMontgomery(FqRawElement pRawResult, const FqRawElement pRawA);
+extern "C" void Fq_rawToMontgomery(FqRawElement pRawResult, const FqRawElement pRawA);
 extern "C" void Fq_rawFromMontgomery(FqRawElement pRawResult, const FqRawElement pRawA);
 extern "C" int  Fq_rawIsEq(const FqRawElement pRawA, const FqRawElement pRawB);
 extern "C" int  Fq_rawIsZero(const FqRawElement pRawB);

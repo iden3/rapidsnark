@@ -7,7 +7,9 @@
     .global Bls12381Fq_rawSubSL
     .global Bls12381Fq_rawSubLS
     .global Bls12381Fq_rawMMul
+    .global Bls12381Fq_rawMSquare
     .global Bls12381Fq_rawMMul1
+    .global Bls12381Fq_rawToMontgomery
     .global Bls12381Fq_rawFromMontgomery
     .global Bls12381Fq_rawCopy
     .global Bls12381Fq_rawSwap
@@ -31,7 +33,9 @@
     .global _Bls12381Fq_rawSubSL
     .global _Bls12381Fq_rawSubLS
     .global _Bls12381Fq_rawMMul
+    .global _Bls12381Fq_rawMSquare
     .global _Bls12381Fq_rawMMul1
+    .global _Bls12381Fq_rawToMontgomery
     .global _Bls12381Fq_rawFromMontgomery
     .global _Bls12381Fq_rawCopy
     .global _Bls12381Fq_rawSwap
@@ -397,6 +401,7 @@ Bls12381Fq_rawNegLS_done:
 
 Bls12381Fq_rawMMul:
 _Bls12381Fq_rawMMul:
+Bls12381Fq_rawMMul_entry:
         stp   x19, x20, [sp, #-16]!
         stp   x21, x22, [sp, #-16]!
         stp   x23, x24, [sp, #-16]!
@@ -804,6 +809,18 @@ _Bls12381Fq_rawMMul:
         ldp   x21, x22, [sp], #16
         ldp   x19, x20, [sp], #16
         ret
+
+
+Bls12381Fq_rawMSquare:
+_Bls12381Fq_rawMSquare:
+        mov    x2,  x1
+        b     Bls12381Fq_rawMMul_entry
+
+
+Bls12381Fq_rawToMontgomery:
+_Bls12381Fq_rawToMontgomery:
+        adr    x2, Bls12381Fq_rawR2
+        b     Bls12381Fq_rawMMul_entry
 
 
 Bls12381Fq_rawMMul1:
@@ -1944,5 +1961,6 @@ Bls12381Fq_rawShl_word_shift:
 
     .align 8
 Bls12381Fq_rawq:    .quad 0xb9feffffffffaaab,0x1eabfffeb153ffff,0x6730d2a0f6b0f624,0x64774b84f38512bf,0x4b1ba7b6434bacd7,0x1a0111ea397fe69a
+Bls12381Fq_rawR2:   .quad 0xf4df1f341c341746,0x0a76e6a609d104f1,0x8de5476c4c95b6d5,0x67eb88a9939d83c0,0x9a793e85b519952d,0x11988fe592cae3aa
 Bls12381Fq_np:      .quad 0x89f3fffcfffcfffd
 Bls12381Fq_lboMask: .quad 0x1fffffffffffffff

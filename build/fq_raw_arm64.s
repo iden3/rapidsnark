@@ -7,7 +7,9 @@
     .global Fq_rawSubSL
     .global Fq_rawSubLS
     .global Fq_rawMMul
+    .global Fq_rawMSquare
     .global Fq_rawMMul1
+    .global Fq_rawToMontgomery
     .global Fq_rawFromMontgomery
     .global Fq_rawCopy
     .global Fq_rawSwap
@@ -31,7 +33,9 @@
     .global _Fq_rawSubSL
     .global _Fq_rawSubLS
     .global _Fq_rawMMul
+    .global _Fq_rawMSquare
     .global _Fq_rawMMul1
+    .global _Fq_rawToMontgomery
     .global _Fq_rawFromMontgomery
     .global _Fq_rawCopy
     .global _Fq_rawSwap
@@ -297,6 +301,7 @@ Fq_rawNegLS_done:
 
 Fq_rawMMul:
 _Fq_rawMMul:
+Fq_rawMMul_entry:
         stp   x19, x20, [sp, #-16]!
         stp   x21, x22, [sp, #-16]!
 
@@ -504,6 +509,18 @@ _Fq_rawMMul:
         ldp   x21, x22, [sp], #16
         ldp   x19, x20, [sp], #16
         ret
+
+
+Fq_rawMSquare:
+_Fq_rawMSquare:
+        mov    x2,  x1
+        b     Fq_rawMMul_entry
+
+
+Fq_rawToMontgomery:
+_Fq_rawToMontgomery:
+        adr    x2, Fq_rawR2
+        b     Fq_rawMMul_entry
 
 
 Fq_rawMMul1:
@@ -1188,5 +1205,6 @@ Fq_rawShl_word_shift:
 
     .align 8
 Fq_rawq:    .quad 0x3c208c16d87cfd47,0x97816a916871ca8d,0xb85045b68181585d,0x30644e72e131a029
+Fq_rawR2:   .quad 0xf32cfc5b538afa89,0xb5e71911d44501fb,0x47ab1eff0a417ff6,0x06d89f71cab8351f
 Fq_np:      .quad 0x87d20782e4866389
 Fq_lboMask: .quad 0x3fffffffffffffff
